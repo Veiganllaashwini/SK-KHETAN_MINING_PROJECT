@@ -1,0 +1,106 @@
+// Database: SQLite file at data/skk.db (built into Node 22.13+, no install needed)
+const path = require('path');
+const fs = require('fs');
+const { DatabaseSync } = require('node:sqlite');
+const bcrypt = require('bcryptjs');
+const seed = require('./seed-data');
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'skk.db'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  emp_id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, title TEXT, dept TEXT,
+  site_ids TEXT NOT NULL DEFAULT '[]', reports_to TEXT, joined TEXT, pass_hash TEXT NOT NULL,
+  must_change INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY, emp_id TEXT NOT NULL REFERENCES users(emp_id), created_at TEXT, expires_at TEXT
+);
+CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS uploads (
+  id TEXT PRIMARY KEY, by_id TEXT, by_name TEXT, by_role TEXT, dept TEXT, type TEXT, site TEXT,
+  report_date TEXT, shift TEXT, file_name TEXT, stored_name TEXT, rows INTEGER, cols INTEGER,
+  at TEXT, stage TEXT, note TEXT, preview TEXT, log TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS leaves (
+  id TEXT PRIMARY KEY, by_id TEXT, by_name TEXT, dept TEXT, site TEXT, type TEXT, from_date TEXT, to_date TEXT,
+  reason TEXT, cover TEXT, stage TEXT, at TEXT, decided_by TEXT, decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS overtime (
+  id TEXT PRIMARY KEY, sup_id TEXT, sup_name TEXT, site TEXT, emp TEXT, name TEXT, dept TEXT, date TEXT,
+  hours REAL, reason TEXT, stage TEXT, log TEXT NOT NULL DEFAULT '[]', at TEXT
+);
+CREATE TABLE IF NOT EXISTS challenges (
+  id TEXT PRIMARY KEY, title TEXT, site TEXT, cat TEXT, detail TEXT, raised_by TEXT, raised_id TEXT,
+  raised_role TEXT, at TEXT, owner TEXT, due TEXT, instruction TEXT, status TEXT, updates TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_up_site ON uploads(site);
+CREATE INDEX IF NOT EXISTS idx_ot_stage ON overtime(stage);
+`);
+
+function nextId(prefix) {
+  const row = db.prepare('SELECT value FROM counters WHERE name = ?').get(prefix);
+  const v = (row ? row.value : 1000) + 1;
+  db.prepare('INSERT INTO counters(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value').run(prefix, v);
+  return `${prefix}-${v}`;
+}
+function getSetting(k) { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? JSON.parse(r.value) : null; }
+function setSetting(k, v) { db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v)); }
+
+function seedIfEmpty() {
+  const n = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+  if (n > 0) return false;
+  const pw = process.env.SEED_PASSWORD || 'Skk@2026';
+  const hash = bcrypt.hashSync(pw, 10);
+  const now = new Date().toISOString();
+  const ins = db.prepare(`INSERT INTO users(emp_id,name,role,title,dept,site_ids,reports_to,joined,pass_hash,must_change,active,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,0,1,?)`);
+  for (const u of seed.users) ins.run(u.id, u.name, u.role, u.title, u.dept, JSON.stringify(u.sites), u.reportsTo, u.joined, hash, now);
+  setSetting('sites', seed.sites);
+  setSetting('production', seed.production);
+
+  if (process.env.SEED_SAMPLE !== 'false') {
+    const s = seed.sample;
+    const iu = db.prepare(`INSERT INTO uploads(id,by_id,by_name,by_role,dept,type,site,report_date,shift,file_name,stored_name,rows,cols,at,stage,note,preview)
+      VALUES(?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,'',NULL)`);
+    s.uploads.forEach(u => iu.run(u.id, u.byId, u.by, 'supervisor', u.dept, u.type, u.site, u.at.slice(0, 10), 'All shifts', u.file, u.rows, u.cols, u.at, u.stage));
+    const il = db.prepare(`INSERT INTO leaves(id,by_id,by_name,dept,site,type,from_date,to_date,reason,cover,stage,at) VALUES(?,?,?,?,?,?,?,?,?,'',?,?)`);
+    s.leaves.forEach(l => il.run(l.id, l.byId, l.by, l.dept, l.site, l.type, l.from, l.to, l.reason, l.stage, l.at));
+    const io = db.prepare(`INSERT INTO overtime(id,sup_id,sup_name,site,emp,name,dept,date,hours,reason,stage,log,at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    s.ot.forEach(x => io.run(x.id, x.sup, x.supName, x.site, x.emp, x.name, x.dept, x.date, x.hours, x.reason, x.stage, JSON.stringify(x.log), x.date + 'T19:00'));
+    const ic = db.prepare(`INSERT INTO challenges(id,title,site,cat,detail,raised_by,raised_id,raised_role,at,owner,due,instruction,status,updates) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    s.ch.forEach(c => ic.run(c.id, c.title, c.site, c.cat, c.detail, c.raisedBy, c.raisedId, c.raisedRole, c.at, c.owner, c.due, c.instruction, c.status, JSON.stringify(c.updates)));
+    db.prepare("INSERT INTO counters(name,value) VALUES('U',1050),('L',1050),('OT',1050),('C',1050) ON CONFLICT(name) DO NOTHING").run();
+  }
+  console.log(`Database created. All seeded accounts use the password: ${pw}`);
+  return true;
+}
+
+// Adds starting accounts introduced in later versions (e.g. Site HR) to an existing database.
+// Never touches accounts that already exist, except renaming the old generic HR title.
+function ensureSeedUsers() {
+  const pw = process.env.SEED_PASSWORD || 'Skk@2026';
+  let hash = null;
+  for (const u of seed.users) {
+    if (db.prepare('SELECT 1 FROM users WHERE emp_id = ?').get(u.id)) continue;
+    hash = hash || bcrypt.hashSync(pw, 10);
+    db.prepare(`INSERT INTO users(emp_id,name,role,title,dept,site_ids,reports_to,joined,pass_hash,must_change,active,created_at) VALUES(?,?,?,?,?,?,?,?,?,0,1,?)`)
+      .run(u.id, u.name, u.role, u.title, u.dept, JSON.stringify(u.sites), u.reportsTo, u.joined, hash, new Date().toISOString());
+    console.log(`Added starting account ${u.id} (${u.title}).`);
+  }
+  db.prepare("UPDATE users SET title = 'HR Manager — Head Office' WHERE emp_id = 'HR-3002' AND title = 'HR Manager'").run();
+  // CEO name, and new leave routing (heads of department are approved by the CEO only)
+  db.prepare("UPDATE users SET name = 'Mayank Khetan' WHERE emp_id = 'CEO-0001' AND name = 'CEO Office'").run();
+  db.prepare("UPDATE users SET reports_to = 'Mayank Khetan, CEO' WHERE reports_to = 'CEO Office'").run();
+  db.prepare("UPDATE challenges SET raised_by = 'Mayank Khetan' WHERE raised_by = 'CEO Office'").run();
+  db.prepare("UPDATE leaves SET stage = 'ceo' WHERE stage = 'pm'").run();
+  db.prepare("UPDATE leaves SET stage = 'hohr' WHERE stage = 'ceo' AND by_id IN (SELECT emp_id FROM users WHERE role = 'hr' AND site_ids <> '[0,1,2,3,4,5,6,7,8]')").run();
+}
+
+module.exports = { db, nextId, getSetting, setSetting, seedIfEmpty, ensureSeedUsers, UPLOAD_DIR, DATA_DIR };

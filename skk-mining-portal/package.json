@@ -1,0 +1,20 @@
+{
+  "name": "skk-mining-portal",
+  "version": "1.0.0",
+  "description": "S.K. Khetan Group — Mining Employee Portal",
+  "main": "server.js",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --no-warnings=ExperimentalWarning server.js",
+    "reset": "node --no-warnings=ExperimentalWarning src/reset.js"
+  },
+  "dependencies": {
+    "bcryptjs": "2.4.3",
+    "exceljs": "4.4.0",
+    "express": "4.21.2",
+    "multer": "2.0.2"
+  }
+}

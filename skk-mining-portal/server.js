@@ -1,0 +1,364 @@
+// S.K. Khetan Group — Mining Employee Portal (server)
+// Run: npm install  →  npm start  →  open http://localhost:3000
+try { process.loadEnvFile(require('path').join(__dirname, '.env')); } catch (e) { /* no .env file: defaults are used */ }
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const express = require('express');
+const multer = require('multer');
+const bcrypt = require('bcryptjs');
+const ExcelJS = require('exceljs');
+const { db, nextId, getSetting, seedIfEmpty, ensureSeedUsers, UPLOAD_DIR } = require('./src/db');
+
+const PORT = +process.env.PORT || 3000;
+const DEMO_MODE = process.env.DEMO_MODE !== 'false';           // shows demo accounts on the login page
+const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';     // set true when the site runs on https
+const SESSION_DAYS = 7;
+seedIfEmpty();
+ensureSeedUsers();
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '200kb' }));
+app.use((req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' });
+  if (req.method !== 'GET' && req.path.startsWith('/api/')) {             // block cross-site form posts
+    const o = req.get('origin');
+    if (o && new URL(o).host !== req.get('host')) return res.status(403).json({ error: 'Request blocked.' });
+  }
+  next();
+});
+app.use(express.static(path.join(__dirname, 'public'), { etag: true, maxAge: 0 }));
+
+/* ---------------- helpers ---------------- */
+const ROLE_STAGE = { depthead: 'dh', pm: 'pm', hr: 'hr', ceo: 'ceo' };
+const NEXT_OT = { dh: 'pm', pm: 'hr', hr: 'done' };
+// Leave goes to the person's own head only. Heads of department (Dept Heads, PMs, Head Office HR) are approved by the CEO only.
+// Supervisors -> their Department Head at the same site. Site HR -> Head Office HR.
+const leaveStageFor = u => u.role === 'supervisor' ? 'dh' : u.role === 'hr' && !isHeadOfficeHR(u) ? 'hohr' : 'ceo';
+const leaveKeyOf = u => u.role === 'ceo' ? 'ceo' : u.role === 'depthead' ? 'dh' : isHeadOfficeHR(u) ? 'hohr' : null;
+const ROLE_LABEL = { supervisor: 'Supervisor', depthead: 'Dept Head', pm: 'Project Manager', hr: 'HR', ceo: 'CEO' };
+const REPORT_TYPES = ['Daily Production Report', 'Attendance Sheet', 'Overtime Sheet', 'Equipment Hours & Breakdowns', 'Diesel (HSD) Consumption', 'Blasting & Explosives Register', 'Safety: Incidents / Near-miss / Toolbox Talk'];
+const ROLES = ['supervisor', 'depthead', 'pm', 'hr', 'ceo'];
+
+function istNow() { return new Date(Date.now() + 5.5 * 3600e3).toISOString(); }   // India time
+const today = () => istNow().slice(0, 10);
+const nowISO = () => istNow().slice(0, 16);
+const sites = () => getSetting('sites');
+const J = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
+const str = (v, max = 500) => String(v ?? '').trim().slice(0, max);
+const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
+
+function userOut(u) {
+  return { id: u.emp_id, name: u.name, role: u.role, title: u.title, dept: u.dept, sites: J(u.site_ids, []),
+    reportsTo: u.reports_to, joined: u.joined, active: !!u.active, mustChange: !!u.must_change };
+}
+function siteNames(u) { const all = sites(); return J(u.site_ids, []).map(i => all[i] && all[i].name).filter(Boolean); }
+const siteIds = u => J(u.site_ids, []);
+const isCEO = u => u.role === 'ceo';
+// Head Office HR = an HR login linked to every site. Site HR = an HR login linked to one (or a few) sites.
+const isHeadOfficeHR = u => u.role === 'hr' && siteIds(u).length >= sites().length;
+// Only the CEO sees every site. Everyone else (including HR) sees only the sites on their login.
+function inScope(u, site) { return isCEO(u) || site === 'All mining sites' || siteNames(u).includes(site); }
+const shareSite = (a, b) => siteIds(a).some(i => siteIds(b).includes(i));
+// Can this manager (HR / CEO) see and change this employee's login?
+function canManage(mgr, t) {
+  if (isCEO(mgr)) return true;
+  if (t.role === 'ceo') return false;
+  if (isHeadOfficeHR(mgr)) return true;
+  const mine = siteIds(mgr), ts = siteIds(t);
+  return ts.length > 0 && ts.every(i => mine.includes(i));
+}
+
+function parseCookies(req) {
+  const out = {}; (req.headers.cookie || '').split(';').forEach(p => { const i = p.indexOf('='); if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); });
+  return out;
+}
+function auth(req, res, next) {
+  const tok = parseCookies(req).skk_session;
+  if (!tok) return bad(res, 'Please sign in.', 401);
+  const s = db.prepare('SELECT * FROM sessions WHERE token = ?').get(tok);
+  if (!s || s.expires_at < new Date().toISOString()) return bad(res, 'Your session has ended. Please sign in again.', 401);
+  const u = db.prepare('SELECT * FROM users WHERE emp_id = ? AND active = 1').get(s.emp_id);
+  if (!u) return bad(res, 'This account is not active.', 401);
+  req.user = u; req.token = tok; next();
+}
+const allow = (...roles) => (req, res, next) => roles.includes(req.user.role) ? next() : bad(res, 'Your role cannot do this.', 403);
+
+/* ---------------- auth routes ---------------- */
+const fails = new Map();   // simple brute-force guard: 8 wrong tries per 15 min per ID+IP
+app.post('/api/login', (req, res) => {
+  const id = str(req.body.id, 40).toUpperCase(), pw = String(req.body.password || '');
+  const key = id + '|' + req.ip, f = fails.get(key);
+  if (f && f.n >= 8 && Date.now() - f.t < 15 * 60e3) return bad(res, 'Too many wrong attempts. Wait 15 minutes or ask HR to reset your password.', 429);
+  const u = db.prepare('SELECT * FROM users WHERE emp_id = ?').get(id);
+  if (!u || !u.active || !bcrypt.compareSync(pw, u.pass_hash)) {
+    fails.set(key, { n: (f && Date.now() - f.t < 15 * 60e3 ? f.n : 0) + 1, t: Date.now() });
+    return bad(res, !u ? 'Employee ID not found. Check the ID on your ID card.' : !u.active ? 'This account is switched off. Contact HR.' : 'Wrong password. Try again or ask HR to reset it.', 401);
+  }
+  fails.delete(key);
+  const token = crypto.randomBytes(32).toString('hex');
+  const exp = new Date(Date.now() + SESSION_DAYS * 864e5);
+  db.prepare('INSERT INTO sessions(token,emp_id,created_at,expires_at) VALUES(?,?,?,?)').run(token, u.emp_id, new Date().toISOString(), exp.toISOString());
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(new Date().toISOString());
+  res.cookie('skk_session', token, { httpOnly: true, sameSite: 'lax', secure: COOKIE_SECURE, expires: exp, path: '/' });
+  res.json({ ok: true });
+});
+app.post('/api/logout', auth, (req, res) => {
+  db.prepare('DELETE FROM sessions WHERE token = ?').run(req.token);
+  res.clearCookie('skk_session', { path: '/' }); res.json({ ok: true });
+});
+app.post('/api/password', auth, (req, res) => {
+  const cur = String(req.body.current || ''), nw = String(req.body.password || '');
+  if (!bcrypt.compareSync(cur, req.user.pass_hash)) return bad(res, 'Current password is wrong.');
+  if (nw.length < 8 || !/[A-Za-z]/.test(nw) || !/\d/.test(nw)) return bad(res, 'New password needs at least 8 characters with letters and numbers.');
+  if (nw === cur) return bad(res, 'New password must be different from the current one.');
+  db.prepare('UPDATE users SET pass_hash = ?, must_change = 0 WHERE emp_id = ?').run(bcrypt.hashSync(nw, 10), req.user.emp_id);
+  db.prepare('DELETE FROM sessions WHERE emp_id = ? AND token <> ?').run(req.user.emp_id, req.token);
+  res.json({ ok: true });
+});
+app.get('/api/config', (req, res) => {
+  const out = { demo: DEMO_MODE };
+  if (DEMO_MODE) out.accounts = db.prepare("SELECT emp_id, name, title FROM users WHERE active = 1 AND emp_id IN ('SUP-10482','DH-2031','DH-2045','PM-0507','HR-3105','HR-3002','CEO-0001') ORDER BY CASE role WHEN 'supervisor' THEN 1 WHEN 'depthead' THEN 2 WHEN 'pm' THEN 3 WHEN 'hr' THEN 4 ELSE 5 END, emp_id").all();
+  if (DEMO_MODE) out.password = process.env.SEED_PASSWORD || 'Skk@2026';
+  res.json(out);
+});
+
+/* ---------------- state (everything a dashboard needs, filtered by role) ---------------- */
+const rowUpload = r => ({ id: r.id, by: r.by_name, byId: r.by_id, byRole: r.by_role, dept: r.dept, type: r.type, site: r.site, date: r.report_date, shift: r.shift,
+  file: r.file_name, hasFile: !!r.stored_name, rows: r.rows, cols: r.cols, at: r.at, stage: r.stage, note: r.note, log: J(r.log, []) });
+const rowLeave = r => ({ id: r.id, by: r.by_name, byId: r.by_id, dept: r.dept, site: r.site, type: r.type, from: r.from_date, to: r.to_date, reason: r.reason, cover: r.cover, stage: r.stage, at: r.at, decidedBy: r.decided_by });
+const rowOT = r => ({ id: r.id, sup: r.sup_id, supName: r.sup_name, site: r.site, emp: r.emp, name: r.name, dept: r.dept, date: r.date, hours: r.hours, reason: r.reason, stage: r.stage, log: J(r.log, []) });
+const rowCh = r => ({ id: r.id, title: r.title, site: r.site, cat: r.cat, detail: r.detail, raisedBy: r.raised_by, raisedId: r.raised_id, raisedRole: r.raised_role, at: r.at, owner: r.owner, due: r.due, instruction: r.instruction, status: r.status, updates: J(r.updates, []) });
+
+app.get('/api/state', auth, (req, res) => {
+  const u = req.user, me = u.emp_id;
+  const uploads = db.prepare('SELECT * FROM uploads ORDER BY at DESC LIMIT 2000').all().filter(r => inScope(u, r.site)).map(rowUpload);
+  let ot = db.prepare('SELECT * FROM overtime ORDER BY date DESC, id DESC LIMIT 3000').all();
+  ot = ot.filter(r => isCEO(u) || (u.role === 'hr' && inScope(u, r.site)) || (u.role === 'pm' && inScope(u, r.site)) || (u.role === 'depthead' && inScope(u, r.site) && r.dept === u.dept) || r.sup_id === me);
+  let lv = db.prepare('SELECT * FROM leaves ORDER BY at DESC LIMIT 3000').all();
+  lv = lv.filter(r => isCEO(u) || r.by_id === me || (u.role === 'hr' && inScope(u, r.site)) || (u.role === 'pm' && inScope(u, r.site)) || (u.role === 'depthead' && inScope(u, r.site) && r.dept === u.dept));
+  let ch = db.prepare('SELECT * FROM challenges ORDER BY at DESC').all();
+  if (u.role !== 'ceo') ch = ch.filter(r => r.owner === me || r.raised_id === me);
+  const users = db.prepare('SELECT * FROM users WHERE active = 1').all().filter(x => isCEO(u) || x.role === 'ceo' || x.emp_id === me || shareSite(u, x)).map(x => { const o = userOut(x); delete o.mustChange; return o; });
+  res.json({ me: userOut(u), today: today(), now: nowISO(), sites: sites(), production: getSetting('production'), reportTypes: REPORT_TYPES,
+    users, uploads, ot: ot.map(rowOT), leaves: lv.map(rowLeave), ch: ch.map(rowCh) });
+});
+
+/* ---------------- Excel uploads ---------------- */
+const upload = multer({
+  storage: multer.diskStorage({ destination: UPLOAD_DIR, filename: (req, f, cb) => cb(null, crypto.randomBytes(12).toString('hex') + path.extname(f.originalname).toLowerCase()) }),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (req, f, cb) => cb(null, ['.xlsx', '.xls', '.csv'].includes(path.extname(f.originalname).toLowerCase()))
+});
+function cellVal(v) {
+  if (v == null) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10).split('-').reverse().join('-');
+  if (typeof v === 'object') {
+    if ('result' in v) return cellVal(v.result);
+    if (v.richText) return v.richText.map(t => t.text).join('');
+    if ('text' in v) return String(v.text);
+    if (v.error) return String(v.error);
+    return '';
+  }
+  return v;
+}
+async function readSheet(file, sheetName) {
+  const ext = path.extname(file).toLowerCase();
+  if (ext === '.csv') {
+    const rows = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(l => l.trim()).map(l => l.split(',').map(c => { const t = c.trim().replace(/^"|"$/g, ''); return t !== '' && !isNaN(+t) ? +t : t; }));
+    return rows;
+  }
+  if (ext !== '.xlsx') return null;   // old .xls: file is stored, preview comes from the browser check
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(file);
+  const ws = (sheetName && wb.getWorksheet(sheetName)) || wb.worksheets[0];
+  if (!ws) return [];
+  const rows = [];
+  ws.eachRow({ includeEmpty: false }, row => { const vals = row.values.slice(1).map(cellVal); if (vals.some(x => x !== '')) rows.push(vals); });
+  return rows;
+}
+app.post('/api/uploads', auth, allow('supervisor', 'depthead', 'pm', 'hr'), upload.single('file'), async (req, res) => {
+  const u = req.user, f = req.file;
+  if (!f) return bad(res, 'Choose an Excel file (.xlsx, .xls or .csv, up to 10 MB).');
+  const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
+  const type = str(req.body.type, 80), site = str(req.body.site, 120);
+  if (!REPORT_TYPES.includes(type)) return drop('Pick a report type.');
+  if (!inScope(u, site) || site === 'All mining sites') return drop('You can only upload for your own site.');
+  let rows;
+  try { rows = await readSheet(f.path, str(req.body.sheet, 100)); } catch (e) { return drop('Could not read this file. Save it as .xlsx and upload again.'); }
+  if (rows && rows.length < 2) return drop('The sheet has no data rows.');
+  const clientRows = Math.max(0, parseInt(req.body.rows, 10) || 0);
+  const cols = rows ? Math.max(...rows.map(r => r.length)) : Math.max(0, parseInt(req.body.cols, 10) || 0);
+  const preview = rows ? rows.slice(0, 61) : J(req.body.preview || 'null', null);
+  const ot = type === 'Overtime Sheet';
+  const stage = ot ? ({ supervisor: 'dh', depthead: 'pm', pm: 'hr', hr: 'done' })[u.role] : 'saved';
+  const id = nextId('U');
+  db.prepare(`INSERT INTO uploads(id,by_id,by_name,by_role,dept,type,site,report_date,shift,file_name,stored_name,rows,cols,at,stage,note,preview,log)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, u.emp_id, u.name, u.role, u.dept, type, site, str(req.body.date, 10) || today(), str(req.body.shift, 40),
+    path.basename(f.originalname).slice(0, 150), path.basename(f.path), rows ? rows.length - 1 : clientRows, cols, nowISO(), stage, str(req.body.note, 300),
+    JSON.stringify(preview), JSON.stringify(ot && stage !== 'dh' ? [[u.name, ROLE_LABEL[u.role], nowISO()]] : []));
+  res.json({ ok: true, id, stage });
+});
+app.get('/api/uploads/:id', auth, (req, res) => {
+  const r = db.prepare('SELECT * FROM uploads WHERE id = ?').get(req.params.id);
+  if (!r || !inScope(req.user, r.site)) return bad(res, 'Upload not found.', 404);
+  res.json({ ...rowUpload(r), preview: J(r.preview, null) });
+});
+app.get('/api/uploads/:id/file', auth, (req, res) => {
+  const r = db.prepare('SELECT * FROM uploads WHERE id = ?').get(req.params.id);
+  if (!r || !inScope(req.user, r.site) || !r.stored_name) return bad(res, 'File not found.', 404);
+  const p = path.join(UPLOAD_DIR, path.basename(r.stored_name));
+  if (!fs.existsSync(p)) return bad(res, 'File not found on the server.', 404);
+  res.download(p, r.file_name);
+});
+
+/* ---------------- overtime & leave ---------------- */
+app.post('/api/overtime', auth, allow('supervisor', 'depthead'), (req, res) => {
+  const u = req.user, b = req.body, hours = +b.hours;
+  if (!str(b.emp) || !str(b.name) || !str(b.reason)) return bad(res, 'Fill employee ID, name and work done.');
+  if (!(hours > 0 && hours <= 12)) return bad(res, 'Overtime hours must be between 0.5 and 12.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || b.date > today()) return bad(res, 'Pick a valid date (not in the future).');
+  const id = nextId('OT'), stage = u.role === 'depthead' ? 'pm' : 'dh';
+  const site = siteNames(u)[0] || '';
+  db.prepare(`INSERT INTO overtime(id,sup_id,sup_name,site,emp,name,dept,date,hours,reason,stage,log,at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, u.emp_id, u.name, site, str(b.emp, 20).toUpperCase(), str(b.name, 80), str(b.dept, 60) || u.dept, b.date, Math.round(hours * 2) / 2, str(b.reason, 300), stage,
+      JSON.stringify(stage === 'pm' ? [[u.name, 'Dept Head', nowISO()]] : []), nowISO());
+  res.json({ ok: true, id });
+});
+app.post('/api/leaves', auth, allow('supervisor', 'depthead', 'pm', 'hr'), (req, res) => {
+  const u = req.user, b = req.body;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(b.to || '')) return bad(res, 'Pick both dates.');
+  if (b.to < b.from) return bad(res, '"To" date is before "From" date.');
+  if (!str(b.reason)) return bad(res, 'Write a short reason.');
+  const id = nextId('L');
+  db.prepare(`INSERT INTO leaves(id,by_id,by_name,dept,site,type,from_date,to_date,reason,cover,stage,at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, u.emp_id, u.name, u.dept, siteNames(u)[0] || '', str(b.type, 40), b.from, b.to, str(b.reason, 300), str(b.cover, 80), leaveStageFor(u), nowISO());
+  res.json({ ok: true, id });
+});
+// verify / accept / approve / return
+app.post('/api/act', auth, allow('depthead', 'pm', 'hr', 'ceo'), (req, res) => {
+  const u = req.user, key = ROLE_STAGE[u.role], { kind, id } = req.body, ok = !!req.body.ok;
+  const table = { O: 'overtime', U: 'uploads', L: 'leaves' }[kind];
+  if (!table) return bad(res, 'Unknown item.');
+  const r = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(str(id, 30));
+  if (!r) return bad(res, 'Item not found.', 404);
+  if (kind === 'U' && r.type !== 'Overtime Sheet') return bad(res, 'Only overtime sheets need verification.');
+  if (kind === 'L') {
+    if (r.by_id === u.emp_id) return bad(res, 'You cannot approve your own leave.');
+    if (r.stage !== leaveKeyOf(u)) return bad(res, r.stage === 'ceo' ? 'Only the CEO approves leave of department heads.' : 'This leave request is not waiting for you.');
+  } else if (r.stage !== key) return bad(res, 'This item is not waiting for you.');
+  if (!inScope(u, r.site)) return bad(res, 'This item is from another site.', 403);
+  if (r.stage === 'dh' && r.dept !== u.dept) return bad(res, `Only the ${r.dept} Head can do this.`, 403);
+  const stamp = [u.name, ROLE_LABEL[u.role], nowISO()];
+  if (kind === 'L') {
+    db.prepare('UPDATE leaves SET stage = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(ok ? 'done' : 'rejected', u.name, nowISO(), r.id);
+  } else {
+    const log = J(r.log, []); log.push(ok ? stamp : [...stamp, 'returned']);
+    db.prepare(`UPDATE ${table} SET stage = ?, log = ? WHERE id = ?`).run(ok ? NEXT_OT[key] : 'rejected', JSON.stringify(log), r.id);
+  }
+  res.json({ ok: true });
+});
+
+/* ---------------- challenges & responsibilities ---------------- */
+const CH_CATS = ['Production', 'Equipment', 'Ore Transport', 'Manpower', 'Explosives & Blasting', 'Diesel', 'Safety', 'Permits & Statutory', 'Reporting'];
+const activeUser = id => db.prepare('SELECT * FROM users WHERE emp_id = ? AND active = 1').get(id);
+app.post('/api/challenges', auth, allow('pm', 'ceo'), (req, res) => {
+  const u = req.user, b = req.body, title = str(b.title, 200), site = str(b.site, 120);
+  if (!title) return bad(res, 'Write the challenge.');
+  if (!inScope(u, site)) return bad(res, 'Pick one of your sites.');
+  const cat = CH_CATS.includes(b.cat) ? b.cat : 'Production', id = nextId('C');
+  if (u.role === 'pm') {
+    if (!str(b.detail)) return bad(res, 'Add the details and what help is needed.');
+    db.prepare(`INSERT INTO challenges(id,title,site,cat,detail,raised_by,raised_id,raised_role,at,owner,due,instruction,status,updates) VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,'','new','[]')`)
+      .run(id, title, site, cat, str(b.detail, 1000), u.name, u.emp_id, 'pm', nowISO());
+  } else {
+    if (!activeUser(b.owner) || b.owner === u.emp_id) return bad(res, 'Pick the responsible person.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(b.due || '') || b.due < today()) return bad(res, 'Pick a completion date from today onwards.');
+    db.prepare(`INSERT INTO challenges(id,title,site,cat,detail,raised_by,raised_id,raised_role,at,owner,due,instruction,status,updates) VALUES(?,?,?,?,'',?,?,?,?,?,?,?,'assigned','[]')`)
+      .run(id, title, site, cat, u.name, u.emp_id, 'ceo', nowISO(), b.owner, b.due, str(b.instruction, 1000));
+  }
+  res.json({ ok: true, id });
+});
+app.post('/api/challenges/:id/assign', auth, allow('ceo'), (req, res) => {
+  const c = db.prepare('SELECT * FROM challenges WHERE id = ?').get(req.params.id), b = req.body;
+  if (!c) return bad(res, 'Challenge not found.', 404);
+  if (!activeUser(b.owner) || b.owner === req.user.emp_id) return bad(res, 'Pick the responsible person.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.due || '') || b.due < today()) return bad(res, 'Pick a completion date from today onwards.');
+  db.prepare("UPDATE challenges SET owner = ?, due = ?, instruction = ?, status = CASE WHEN status IN ('new','done') THEN 'assigned' ELSE status END WHERE id = ?")
+    .run(b.owner, b.due, str(b.instruction, 1000) || c.detail, c.id);
+  res.json({ ok: true });
+});
+app.post('/api/challenges/:id/update', auth, (req, res) => {
+  const u = req.user, c = db.prepare('SELECT * FROM challenges WHERE id = ?').get(req.params.id);
+  if (!c) return bad(res, 'Challenge not found.', 404);
+  if (c.owner !== u.emp_id && u.role !== 'ceo') return bad(res, 'Only the responsible person can update this.', 403);
+  const action = req.body.action, text = str(req.body.text, 500);
+  const ups = J(c.updates, []);
+  let status = c.status;
+  if (action === 'update') { if (!text) return bad(res, 'Write an update first.'); ups.push({ at: nowISO(), by: u.name, text }); if (status === 'assigned') status = 'progress'; }
+  else if (action === 'start') { ups.push({ at: nowISO(), by: u.name, text: 'Work started.' }); status = 'progress'; }
+  else if (action === 'done') { ups.push({ at: nowISO(), by: u.name, text: text || 'Marked as done.' }); status = 'done'; }
+  else return bad(res, 'Unknown action.');
+  db.prepare('UPDATE challenges SET updates = ?, status = ? WHERE id = ?').run(JSON.stringify(ups), status, c.id);
+  res.json({ ok: true });
+});
+
+/* ---------------- employee accounts (HR and CEO) ---------------- */
+function cleanUser(b, isNew) {
+  const o = { name: str(b.name, 80), role: b.role, title: str(b.title, 80), dept: str(b.dept, 60), reports_to: str(b.reportsTo, 120), joined: str(b.joined, 10) };
+  const n = sites().length;
+  o.sites = Array.isArray(b.sites) ? [...new Set(b.sites.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < n))] : [];
+  if (isNew) o.emp_id = str(b.id, 20).toUpperCase();
+  return o;
+}
+app.get('/api/users', auth, allow('hr', 'ceo'), (req, res) => res.json(db.prepare('SELECT * FROM users ORDER BY role, emp_id').all().filter(t => t.emp_id === req.user.emp_id || canManage(req.user, t)).map(userOut)));
+const outsideMySites = (mgr, list) => !isCEO(mgr) && !isHeadOfficeHR(mgr) && list.some(i => !siteIds(mgr).includes(i));
+app.post('/api/users', auth, allow('hr', 'ceo'), (req, res) => {
+  const o = cleanUser(req.body, true), pw = String(req.body.password || '');
+  if (!/^[A-Z0-9-]{3,20}$/.test(o.emp_id)) return bad(res, 'Employee ID: 3–20 letters, numbers or dashes.');
+  if (db.prepare('SELECT 1 FROM users WHERE emp_id = ?').get(o.emp_id)) return bad(res, 'This Employee ID already exists.');
+  if (!o.name) return bad(res, 'Enter the name.');
+  if (!ROLES.includes(o.role) || (o.role === 'ceo' && req.user.role !== 'ceo')) return bad(res, 'Pick a valid role.');
+  if (!o.sites.length) return bad(res, 'Pick at least one site.');
+  if (outsideMySites(req.user, o.sites)) return bad(res, 'You can only create logins for your own site.', 403);
+  if (pw.length < 8) return bad(res, 'Temporary password needs at least 8 characters.');
+  db.prepare(`INSERT INTO users(emp_id,name,role,title,dept,site_ids,reports_to,joined,pass_hash,must_change,active,created_at) VALUES(?,?,?,?,?,?,?,?,?,1,1,?)`)
+    .run(o.emp_id, o.name, o.role, o.title, o.dept, JSON.stringify(o.sites), o.reports_to, o.joined, bcrypt.hashSync(pw, 10), new Date().toISOString());
+  res.json({ ok: true });
+});
+app.post('/api/users/:id', auth, allow('hr', 'ceo'), (req, res) => {
+  const t = db.prepare('SELECT * FROM users WHERE emp_id = ?').get(req.params.id);
+  if (!t) return bad(res, 'Employee not found.', 404);
+  if (t.emp_id !== req.user.emp_id && !canManage(req.user, t)) return bad(res, 'This login belongs to another site. Ask Head Office HR.', 403);
+  if ('active' in req.body) {
+    if (t.emp_id === req.user.emp_id) return bad(res, 'You cannot switch off your own account.');
+    db.prepare('UPDATE users SET active = ? WHERE emp_id = ?').run(req.body.active ? 1 : 0, t.emp_id);
+    if (!req.body.active) db.prepare('DELETE FROM sessions WHERE emp_id = ?').run(t.emp_id);
+    return res.json({ ok: true });
+  }
+  if ('password' in req.body) {
+    const pw = String(req.body.password || '');
+    if (pw.length < 8) return bad(res, 'Temporary password needs at least 8 characters.');
+    db.prepare('UPDATE users SET pass_hash = ?, must_change = 1 WHERE emp_id = ?').run(bcrypt.hashSync(pw, 10), t.emp_id);
+    db.prepare('DELETE FROM sessions WHERE emp_id = ?').run(t.emp_id);
+    return res.json({ ok: true });
+  }
+  const o = cleanUser(req.body, false);
+  if (!o.name || !ROLES.includes(o.role) || !o.sites.length) return bad(res, 'Name, role and at least one site are needed.');
+  if (o.role === 'ceo' && req.user.role !== 'ceo') return bad(res, 'Pick a valid role.');
+  if (outsideMySites(req.user, o.sites)) return bad(res, 'You can only give access to your own site.', 403);
+  if (t.emp_id === req.user.emp_id && (o.role !== t.role || JSON.stringify(o.sites) !== t.site_ids)) return bad(res, 'You cannot change your own level or sites. Ask Head Office HR or the CEO.');
+  db.prepare('UPDATE users SET name=?, role=?, title=?, dept=?, site_ids=?, reports_to=?, joined=? WHERE emp_id=?')
+    .run(o.name, o.role, o.title, o.dept, JSON.stringify(o.sites), o.reports_to, o.joined, t.emp_id);
+  res.json({ ok: true });
+});
+
+app.use('/api', (req, res) => bad(res, 'Not found.', 404));
+app.use((err, req, res, next) => {
+  if (err && err.code === 'LIMIT_FILE_SIZE') return bad(res, 'File is over 10 MB. Split it by month and upload again.');
+  console.error(err); bad(res, 'Something went wrong on the server. Try again.', 500);
+});
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+app.listen(PORT, () => console.log(`SKK Mining Portal running at http://localhost:${PORT}${DEMO_MODE ? '  (demo mode: demo accounts shown on login page)' : ''}`));
