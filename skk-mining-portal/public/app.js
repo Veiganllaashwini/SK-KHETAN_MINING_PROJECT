@@ -54,7 +54,7 @@ async function doAct(fn, okMsg, after) {
 
 /* ---------- navigation ---------- */
 const NAV = {
-  supervisor: [['dashboard', 'Dashboard'], ['records', 'Site Records'], ['upload', 'Upload Excel'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
+  supervisor: [['dashboard', 'Dashboard'], ['records', 'Site Records'], ['daily-entry', 'Daily Production Entry'], ['upload', 'Upload Excel'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
   depthead: [['dashboard', 'Dashboard'], ['approvals', 'Verify Overtime & Leave'], ['records', 'Site Records'], ['team', 'My Supervisors'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
   pm: [['dashboard', 'Project Dashboard'], ['challenges', 'Challenges'], ['approvals', 'Verify Overtime'], ['records', 'Site Records'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
   hr: [['dashboard', 'Manpower Dashboard'], ['approvals', 'Accept Overtime'], ['attendance', 'Site Attendance'], ['records', 'Site Records'], ['leaves', 'Leave Register'], ['employees', 'Employees & Logins'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
@@ -63,7 +63,7 @@ const NAV = {
 const ICON = {
   dashboard: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', profile: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
   leave: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2', leaves: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h8M8 17h5',
-  overtime: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
+  overtime: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4', 'daily-entry': 'M4 4h16v16H4zM8 8h8M8 12h8M8 16h4',
   feed: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', approvals: 'M9 12l2 2 4-4M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
   team: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M17 3.5a4 4 0 0 1 0 7.5M22 21a7 7 0 0 0-4-6.3',
   employees: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M19 8v6M16 11h6',
@@ -151,7 +151,7 @@ function genSite(name, i) {
 }
 
 /* ---------- local UI state ---------- */
-const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false };
+const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false, dailyData: null, dailyMonth: '', dailyDate: '' };
 const me = () => USERS[S.uid];
 const load = () => ST;
 
@@ -263,8 +263,8 @@ function render() {
 }
 function viewHTML() {
   const r = me().role, v = S.view;
-  if (v === 'upload' && r !== 'supervisor') S.view = 'dashboard';
-  const map = { profile: vProfile, upload: vUpload, overtime: vOvertime, leave: vLeave, approvals: vApprovals, team: vTeam, sites: vSites, feed: vFeed,
+  if ((v === 'upload' || v === 'daily-entry') && r !== 'supervisor') S.view = 'dashboard';
+  const map = { profile: vProfile, 'daily-entry': vDailyEntry, upload: vUpload, overtime: vOvertime, leave: vLeave, approvals: vApprovals, team: vTeam, sites: vSites, feed: vFeed,
     records: vRecords, tasks: vTasks, challenges: r === 'ceo' ? vCEOChallenges : vPMChallenges, scorecard: vScorecard, attendance: vHRAttendance, leaves: vLeaveRegister, employees: vEmployees };
   if (map[v]) return map[v]();
   return { supervisor: vSupDash, depthead: vDHDash, pm: vPMDash, hr: vHRDash, ceo: vCEODash }[r]();
@@ -434,6 +434,41 @@ function vLeaveRegister() {
   <div class="card"><div class="card-h"><h3>${ic('leaves')}Leave register — ${isHO(me()) ? 'all sites' : esc(me().site)}</h3><span class="sub">Approved by each person's reporting manager</span></div>${leaveTable(d.leaves, false)}</div>`;
 }
 
+
+/* ---------- DAILY PRODUCTION ENTRY ---------- */
+function vDailyEntry() {
+  const month = S.dailyMonth || TODAY.slice(0, 7), date = S.dailyDate || TODAY;
+  const data = S.dailyData && S.dailyData.month === month && S.dailyData.date === date ? S.dailyData : null;
+  const groups = {};
+  (data ? data.fields : []).forEach(f => (groups[f.category] ||= []).push(f));
+  return `<div class="card">
+    <div class="card-h"><h3>${ic('daily-entry')}Daily Production Entry</h3><span class="sub">Enter or correct figures for any reporting date</span></div>
+    <div class="form-grid">
+      <div class="field"><label for="dailyMonth">Reporting month</label><input class="input" id="dailyMonth" type="month" value="${esc(month)}"></div>
+      <div class="field"><label for="dailyDate">Reporting date</label><input class="input" id="dailyDate" type="date" value="${esc(date)}" max="${TODAY}"></div>
+    </div>
+    <div class="actions" style="margin-top:12px"><button class="btn" id="dailyLoad">Load date</button>${data ? `<a class="btn sm" href="/api/daily-production/${encodeURIComponent(month)}/download">Download updated monthly workbook</a>` : ''}</div>
+    <div id="dailyMessage" class="sub" style="margin-top:10px" aria-live="polite"></div>
+  </div>
+  ${data ? `<form id="dailyForm">${Object.entries(groups).map(([category, fields]) => `<div class="card"><div class="card-h"><h3>${esc(category)}</h3><span class="sub">${fields.length} production lines</span></div>
+    <div class="table-wrap"><table><thead><tr><th>Particulars</th><th>UOM</th><th style="min-width:170px">Daily figure</th></tr></thead><tbody>
+    ${fields.map(f => `<tr><td>${esc(f.name)}</td><td>${esc(f.unit)}</td><td><input class="input daily-value" data-row="${f.row}" type="number" min="0" step="any" inputmode="decimal" placeholder="Leave blank if not applicable" value="${data.values && data.values[String(f.row)] != null ? esc(data.values[String(f.row)]) : ''}"></td></tr>`).join('')}
+    </tbody></table></div></div>`).join('')}
+    <div class="route-note">Leave a figure blank when that production line does not apply for the selected date. Blank values are saved as blank, not zero. Previously saved dates can be loaded and corrected.</div>
+    <div class="actions" style="margin-top:14px"><button class="btn primary" type="submit" id="dailySave">Save / Update daily figures</button></div>
+  </form>` : `<div class="card"><div class="empty">Choose a month and date, then select Load date. A validated monthly workbook must already be uploaded.</div></div>`}
+  <div class="route-note" style="margin-top:12px">Kendadih Development also has two supporting daily cells in the uploaded workbook (rows 34–35), but those cells have no labels. They are not shown as inputs until their meanings are confirmed.</div>`;
+}
+async function loadDailyEntry() {
+  const month = $('#dailyMonth') ? $('#dailyMonth').value : (S.dailyMonth || TODAY.slice(0, 7));
+  const date = $('#dailyDate') ? $('#dailyDate').value : (S.dailyDate || TODAY);
+  const message = $('#dailyMessage');
+  S.dailyMonth = month; S.dailyDate = date; S.dailyData = null;
+  try {
+    S.dailyData = await api('GET', `/api/daily-production?month=${encodeURIComponent(month)}&date=${encodeURIComponent(date)}`);
+    render();
+  } catch (e) { if (message) message.textContent = e.message; else toast(e.message); }
+}
 /* ---------- UPLOAD ---------- */
 function vUpload() {
   const u = me(), U = S.upl, type = (U && U.type) || S.uplType || REPORT_TYPES[0];
@@ -985,6 +1020,30 @@ function bindView() {
   on('[data-ch-update]', b => { const id = b.dataset.chUpdate; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'update', text: $('#upd-' + id).value }), `Update posted for ${ceoName()}`); });
   on('[data-ch-start]', b => { const id = b.dataset.chStart; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'start' }), 'Marked as started'); });
   on('[data-ch-done]', b => { const id = b.dataset.chDone; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'done', text: ($('#upd-' + id) || {}).value || '' }), `Marked done. ${ceoName()} can see it.`); });
+
+
+  // Daily production entry and correction
+  const dailyLoad = $('#dailyLoad');
+  if (dailyLoad) dailyLoad.onclick = () => loadDailyEntry();
+  const dailyForm = $('#dailyForm');
+  if (dailyForm) dailyForm.onsubmit = async e => {
+    e.preventDefault();
+    const values = {};
+    dailyForm.querySelectorAll('.daily-value').forEach(input => { values[input.dataset.row] = input.value === '' ? null : input.value; });
+    const save = $('#dailySave'), msg = $('#dailyMessage');
+    save.disabled = true; save.textContent = 'Saving…';
+    try {
+      const result = await api('POST', '/api/daily-production', { month: S.dailyMonth, date: S.dailyDate, values });
+      await loadDailyEntry();
+      const m = $('#dailyMessage'); if (m) m.textContent = result.message;
+    } catch (err) { if (msg) msg.textContent = err.message; }
+    finally { const b = $('#dailySave'); if (b) { b.disabled = false; b.textContent = 'Save / Update daily figures'; } }
+  };
+  if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.dailyData) {
+    const month = $('#dailyMonth'); if (month) month.value = S.dailyMonth || TODAY.slice(0, 7);
+    const date = $('#dailyDate'); if (date) date.value = S.dailyDate || TODAY;
+    loadDailyEntry();
+  }
 
   // Monthly production workbook upload
   const monthlySubmit = $('#monthlySubmit');
