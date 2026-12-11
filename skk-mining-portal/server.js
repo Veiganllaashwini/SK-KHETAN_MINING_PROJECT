@@ -281,6 +281,7 @@ app.post('/api/daily-production', auth, allow('supervisor'), async (req, res) =>
     });
     if (!dateCol) return bad(res, 'Could not locate the daily date column in the uploaded workbook.');
     for (const field of DAILY_FIELDS) ws.getRow(field.row).getCell(dateCol).value = values[field.row];
+    wb.calcProperties = { ...(wb.calcProperties || {}), fullCalcOnLoad: true, forceFullCalc: true };
     await wb.xlsx.writeFile(workbookPath);
     const existing = db.prepare('SELECT id, created_at FROM daily_production_entries WHERE report_month = ? AND report_date = ?').get(month, date);
     const at = nowISO(), id = existing ? existing.id : nextId('DP');
