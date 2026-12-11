@@ -166,7 +166,7 @@ function excelDateKey(value) {
   return null;
 }
 async function validateMonthlyTemplate(filePath, month) {
-  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) return 'Choose a valid reporting month.';
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return 'Choose a valid reporting month.';
   const [year, monthNo] = month.split('-').map(Number), monthName = monthLabel(month);
   const days = new Date(Date.UTC(year, monthNo, 0)).getUTCDate();
   const expected = Array.from({ length: days }, (_, i) => new Date(Date.UTC(year, monthNo - 1, i + 1)).toISOString().slice(0, 10));
@@ -202,7 +202,7 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
   if (!f) return bad(res, 'Choose the SKK monthly production workbook in .xlsx format (up to 10 MB).');
   const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
   const month = str(req.body.month, 7);
-  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) return drop('Choose a valid reporting month.');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return drop('Choose a valid reporting month.');
   if (db.prepare('SELECT 1 FROM monthly_templates WHERE report_month = ?').get(month))
     return drop('A monthly production template has already been uploaded for this month.');
   let validation;
