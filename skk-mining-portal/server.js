@@ -152,6 +152,70 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
   fileFilter: (req, f, cb) => cb(null, ['.xlsx', '.xls', '.csv'].includes(path.extname(f.originalname).toLowerCase()))
 });
+const monthlyUpload = multer({
+  storage: multer.diskStorage({ destination: UPLOAD_DIR, filename: (req, f, cb) => cb(null, crypto.randomBytes(12).toString('hex') + '.xlsx') }),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (req, f, cb) => cb(null, path.extname(f.originalname).toLowerCase() === '.xlsx')
+});
+function monthLabel(month) {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+}
+function excelDateKey(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  return null;
+}
+async function validateMonthlyTemplate(filePath, month) {
+  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) return 'Choose a valid reporting month.';
+  const [year, monthNo] = month.split('-').map(Number), monthName = monthLabel(month);
+  const days = new Date(Date.UTC(year, monthNo, 0)).getUTCDate();
+  const expected = Array.from({ length: days }, (_, i) => new Date(Date.UTC(year, monthNo - 1, i + 1)).toISOString().slice(0, 10));
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(filePath);
+  if (wb.worksheets.length !== 3 || wb.worksheets.map(s => s.name).join('|') !== `Sheet1|${monthName}|Sheet2`)
+    return `Incorrect Excel uploaded. Required sheet order: Sheet1, ${monthName}, Sheet2.`;
+  const main = wb.getWorksheet('Sheet1'); let dateHeaderRows = 0, summaryHeaderFound = false;
+  let mismatch = false;
+  main.eachRow({ includeEmpty: false }, row => {
+    if (excelDateKey(row.getCell(4).value) !== expected[0]) return;
+    dateHeaderRows++;
+    const actual = [];
+    for (let col = 4; col < 4 + days + 2; col++) actual.push(excelDateKey(row.getCell(col).value));
+    if (actual.slice(0, days).join('|') !== expected.join('|') || actual.slice(days).some(Boolean)) mismatch = true;
+    if (String(row.getCell(4 + days).value ?? '').trim().toLowerCase() === 'total' &&
+        String(row.getCell(5 + days).value ?? '').trim().toLowerCase() === 'balance') summaryHeaderFound = true;
+  });
+  if (!dateHeaderRows) return 'Incorrect Excel uploaded. No daily date header rows were found in Sheet1.';
+  if (mismatch) return `Incorrect Excel uploaded. Date headers must contain exactly 1–${days} for the selected month, with no extra date columns.`;
+  if (!summaryHeaderFound) return 'Incorrect Excel uploaded. Total and Balance columns must follow the last date.';
+  const summaryHead = wb.getWorksheet(monthName).getRow(5);
+  if (String(summaryHead.getCell(2).value ?? '').trim() !== 'Category' ||
+      String(summaryHead.getCell(3).value ?? '').trim() !== 'Particulars' ||
+      String(summaryHead.getCell(4).value ?? '').trim() !== 'UOM')
+    return `Incorrect Excel uploaded. The ${monthName} summary sheet headings do not match the SKK template.`;
+  return { monthName, dateHeaderRows, sheetCount: wb.worksheets.length };
+}
+app.get('/api/monthly-templates', auth, allow('supervisor'), (req, res) => {
+  res.json(db.prepare('SELECT report_month, month_name, file_name, at, by_name FROM monthly_templates ORDER BY report_month DESC').all());
+});
+app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.single('file'), async (req, res) => {
+  const f = req.file;
+  if (!f) return bad(res, 'Choose the SKK monthly production workbook in .xlsx format (up to 10 MB).');
+  const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
+  const month = str(req.body.month, 7);
+  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) return drop('Choose a valid reporting month.');
+  if (db.prepare('SELECT 1 FROM monthly_templates WHERE report_month = ?').get(month))
+    return drop('A monthly production template has already been uploaded for this month.');
+  let validation;
+  try { validation = await validateMonthlyTemplate(f.path, month); }
+  catch (e) { return drop('Could not read this workbook. Please upload a valid .xlsx file.'); }
+  if (typeof validation === 'string') return drop(validation);
+  const id = nextId('MT');
+  try {
+    db.prepare('INSERT INTO monthly_templates(id,report_month,month_name,by_id,by_name,file_name,stored_name,at,sheet_count,date_header_rows) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(id, month, validation.monthName, req.user.emp_id, req.user.name, path.basename(f.originalname).slice(0, 150), path.basename(f.path), nowISO(), validation.sheetCount, validation.dateHeaderRows);
+  } catch (e) { return drop('A template for this month already exists. Refresh and check monthly uploads.'); }
+  res.json({ ok: true, id, month, monthName: validation.monthName, dateHeaderRows: validation.dateHeaderRows });
+});
 function cellVal(v) {
   if (v == null) return '';
   if (v instanceof Date) return v.toISOString().slice(0, 10).split('-').reverse().join('-');
