@@ -996,7 +996,7 @@ function bindView() {
     monthlySubmit.onclick = async () => {
       const file = fileInput.files[0], month = monthInput.value; message.textContent = '';
       if (!month) { message.textContent = 'Choose the reporting month.'; return; }
-      if (!file || !/\\.xlsx$/i.test(file.name)) { message.textContent = 'Choose an .xlsx workbook.'; return; }
+      if (!file || !/\.xlsx$/i.test(file.name)) { message.textContent = 'Choose an .xlsx workbook.'; return; }
       if (file.size > 10 * 1024 * 1024) { message.textContent = 'File is over 10 MB.'; return; }
       const fd = new FormData(); fd.append('month', month); fd.append('file', file);
       monthlySubmit.disabled = true; monthlySubmit.textContent = 'Validating…';
