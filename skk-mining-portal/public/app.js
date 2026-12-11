@@ -55,9 +55,9 @@ async function doAct(fn, okMsg, after) {
 /* ---------- navigation ---------- */
 const NAV = {
   supervisor: [['dashboard', 'Dashboard'], ['records', 'Site Records'], ['upload', 'Upload Excel'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
-  depthead: [['dashboard', 'Dashboard'], ['approvals', 'Verify Overtime & Leave'], ['records', 'Site Records'], ['team', 'My Supervisors'], ['upload', 'Upload Excel'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
-  pm: [['dashboard', 'Project Dashboard'], ['challenges', 'Challenges'], ['approvals', 'Verify Overtime'], ['records', 'Site Records'], ['upload', 'Upload Excel'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
-  hr: [['dashboard', 'Manpower Dashboard'], ['approvals', 'Accept Overtime'], ['attendance', 'Site Attendance'], ['records', 'Site Records'], ['leaves', 'Leave Register'], ['employees', 'Employees & Logins'], ['upload', 'Upload Excel'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
+  depthead: [['dashboard', 'Dashboard'], ['approvals', 'Verify Overtime & Leave'], ['records', 'Site Records'], ['team', 'My Supervisors'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
+  pm: [['dashboard', 'Project Dashboard'], ['challenges', 'Challenges'], ['approvals', 'Verify Overtime'], ['records', 'Site Records'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
+  hr: [['dashboard', 'Manpower Dashboard'], ['approvals', 'Accept Overtime'], ['attendance', 'Site Attendance'], ['records', 'Site Records'], ['leaves', 'Leave Register'], ['employees', 'Employees & Logins'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
   ceo: [['dashboard', 'Control Tower'], ['challenges', 'Challenges & Responsibilities'], ['scorecard', 'Site Scorecard'], ['records', 'Site Records'], ['sites', 'All Production Lines'], ['feed', 'Data Uploads'], ['approvals', 'Leave Approvals'], ['employees', 'Employees & Logins'], ['profile', 'My Profile']]
 };
 const ICON = {
@@ -263,6 +263,7 @@ function render() {
 }
 function viewHTML() {
   const r = me().role, v = S.view;
+  if (v === 'upload' && r !== 'supervisor') S.view = 'dashboard';
   const map = { profile: vProfile, upload: vUpload, overtime: vOvertime, leave: vLeave, approvals: vApprovals, team: vTeam, sites: vSites, feed: vFeed,
     records: vRecords, tasks: vTasks, challenges: r === 'ceo' ? vCEOChallenges : vPMChallenges, scorecard: vScorecard, attendance: vHRAttendance, leaves: vLeaveRegister, employees: vEmployees };
   if (map[v]) return map[v]();
