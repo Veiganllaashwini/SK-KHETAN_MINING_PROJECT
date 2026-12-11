@@ -216,6 +216,92 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
   } catch (e) { return drop('A template for this month already exists. Refresh and check monthly uploads.'); }
   res.json({ ok: true, id, month, monthName: validation.monthName, dateHeaderRows: validation.dateHeaderRows });
 });
+
+/* ---------------- daily production entry ---------------- */
+const DAILY_FIELDS = [
+  { row: 3, category: 'Dariba', name: 'RD Mines', unit: 'Blast' },
+  { row: 6, category: 'Exploration', name: 'Surface, Zawar', unit: 'Mtr' },
+  { row: 7, category: 'Exploration', name: 'UG, Zawar', unit: 'Mtr' },
+  { row: 8, category: 'Exploration', name: 'UG, Kayad', unit: 'Mtr' },
+  { row: 9, category: 'Exploration', name: 'Surface, RD Mines', unit: 'Mtr' },
+  { row: 12, category: 'Open Cast', name: 'Thandiberi', unit: 'Tonne' },
+  { row: 13, category: 'Open Cast', name: 'Amli', unit: 'Tonne' },
+  { row: 14, category: 'Open Cast', name: 'Screen', unit: 'Tonne' },
+  { row: 17, category: 'Bicholim Mines (GOA)', name: 'Equipment Hiring', unit: 'Amount' },
+  { row: 20, category: 'Crushers', name: 'Umarda', unit: 'Tonne' },
+  { row: 21, category: 'Crushers', name: 'DPR', unit: 'Tonne' },
+  { row: 24, category: 'Logistics', name: 'Bulkers', unit: 'Amount' },
+  { row: 25, category: 'Logistics', name: 'Trailors', unit: 'Amount' },
+  { row: 28, category: 'Ore Transportation', name: 'Zawar Consolidation & Transportation', unit: 'Tonne' },
+  { row: 29, category: 'Ore Transportation', name: 'Kayad Loading', unit: 'Tonne' },
+  { row: 32, category: 'Kendadih', name: 'Kendadih Production', unit: 'Tonne' }
+];
+function validReportDate(month, date) {
+  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || date.slice(0, 7) !== month) return false;
+  const d = new Date(date + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date && date <= today();
+}
+function dailyTemplate(month) {
+  return db.prepare('SELECT * FROM monthly_templates WHERE report_month = ?').get(month);
+}
+app.get('/api/daily-production', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.query.month, 7), date = str(req.query.date, 10);
+  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) return bad(res, 'Choose a valid reporting month.');
+  const template = dailyTemplate(month);
+  if (!template) return bad(res, 'Upload the monthly production workbook before entering daily figures.', 404);
+  if (date && !validReportDate(month, date)) return bad(res, 'Choose a valid date within this month (not in the future).');
+  const entry = date ? db.prepare('SELECT * FROM daily_production_entries WHERE report_month = ? AND report_date = ?').get(month, date) : null;
+  res.json({ month, monthName: template.month_name, fields: DAILY_FIELDS,
+    date, values: entry ? J(entry.values_json, {}) : {}, updatedAt: entry ? entry.updated_at : null });
+});
+app.post('/api/daily-production', auth, allow('supervisor'), async (req, res) => {
+  const month = str(req.body.month, 7), date = str(req.body.date, 10), raw = req.body.values;
+  if (!validReportDate(month, date)) return bad(res, 'Choose a valid reporting date within the selected month (not in the future).');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad(res, 'Enter the daily figures before saving.');
+  const template = dailyTemplate(month);
+  if (!template) return bad(res, 'Upload the monthly production workbook before entering daily figures.', 404);
+  const values = {};
+  for (const field of DAILY_FIELDS) {
+    const value = raw[String(field.row)];
+    if (value === '' || value === null || value === undefined) { values[field.row] = null; continue; }
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return bad(res, field.name + ' must be a non-negative number or left blank.');
+    values[field.row] = n;
+  }
+  const workbookPath = path.join(UPLOAD_DIR, path.basename(template.stored_name));
+  if (!fs.existsSync(workbookPath)) return bad(res, 'The saved monthly workbook file is missing. Please upload it again.', 404);
+  try {
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(workbookPath);
+    const ws = wb.getWorksheet('Sheet1');
+    const [year, monthNo] = month.split('-').map(Number), day = Number(date.slice(8, 10));
+    const expectedFirst = new Date(Date.UTC(year, monthNo - 1, 1)).toISOString().slice(0, 10);
+    let dateCol = null;
+    ws.eachRow({ includeEmpty: false }, row => {
+      if (excelDateKey(row.getCell(4).value) === expectedFirst) dateCol = 3 + day;
+    });
+    if (!dateCol) return bad(res, 'Could not locate the daily date column in the uploaded workbook.');
+    for (const field of DAILY_FIELDS) ws.getRow(field.row).getCell(dateCol).value = values[field.row];
+    await wb.xlsx.writeFile(workbookPath);
+    const existing = db.prepare('SELECT id, created_at FROM daily_production_entries WHERE report_month = ? AND report_date = ?').get(month, date);
+    const at = nowISO(), id = existing ? existing.id : nextId('DP');
+    db.prepare(`INSERT INTO daily_production_entries(id,report_month,report_date,values_json,by_id,by_name,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(report_month,report_date) DO UPDATE SET
+      values_json=excluded.values_json, by_id=excluded.by_id, by_name=excluded.by_name, updated_at=excluded.updated_at`)
+      .run(id, month, date, JSON.stringify(values), req.user.emp_id, req.user.name, existing ? existing.created_at : at, at);
+    res.json({ ok: true, month, date, updatedAt: at, message: 'Daily figures saved and monthly workbook updated.' });
+  } catch (e) {
+    console.error('Daily production save failed:', e);
+    return bad(res, 'Could not update the monthly workbook. No success was reported; please try again.');
+  }
+});
+app.get('/api/daily-production/:month/download', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7), template = dailyTemplate(month);
+  if (!template) return bad(res, 'Monthly workbook not found.', 404);
+  const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
+  if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
+  res.download(p, `SKK_Daily_Production_Report_${month}.xlsx`);
+});
+
 function cellVal(v) {
   if (v == null) return '';
   if (v instanceof Date) return v.toISOString().slice(0, 10).split('-').reverse().join('-');
