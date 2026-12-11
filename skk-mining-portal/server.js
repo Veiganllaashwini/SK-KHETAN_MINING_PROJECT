@@ -237,7 +237,7 @@ const DAILY_FIELDS = [
   { row: 32, category: 'Kendadih', name: 'Kendadih Production', unit: 'Tonne' }
 ];
 function validReportDate(month, date) {
-  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || date.slice(0, 7) !== month) return false;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.slice(0, 7) !== month) return false;
   const d = new Date(date + 'T00:00:00Z');
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date && date <= today();
 }
@@ -246,7 +246,7 @@ function dailyTemplate(month) {
 }
 app.get('/api/daily-production', auth, allow('supervisor'), (req, res) => {
   const month = str(req.query.month, 7), date = str(req.query.date, 10);
-  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) return bad(res, 'Choose a valid reporting month.');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return bad(res, 'Choose a valid reporting month.');
   const template = dailyTemplate(month);
   if (!template) return bad(res, 'Upload the monthly production workbook before entering daily figures.', 404);
   if (date && !validReportDate(month, date)) return bad(res, 'Choose a valid date within this month (not in the future).');
