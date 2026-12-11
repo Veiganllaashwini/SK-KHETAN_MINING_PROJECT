@@ -457,7 +457,7 @@ function vDailyEntry() {
     <div class="route-note">Leave a figure blank when that production line does not apply for the selected date. Blank values are saved as blank, not zero. Previously saved dates can be loaded and corrected.</div>
     <div class="actions" style="margin-top:14px"><button class="btn primary" type="submit" id="dailySave">Save / Update daily figures</button></div>
   </form>` : `<div class="card"><div class="empty">Choose a month and date, then select Load date. A validated monthly workbook must already be uploaded.</div></div>`}
-  <div class="route-note" style="margin-top:12px">Kendadih Development also has two supporting daily cells in the uploaded workbook (rows 34–35), but those cells have no labels. They are not shown as inputs until their meanings are confirmed.</div>`;
+`;
 }
 async function loadDailyEntry() {
   const month = $('#dailyMonth') ? $('#dailyMonth').value : (S.dailyMonth || TODAY.slice(0, 7));
