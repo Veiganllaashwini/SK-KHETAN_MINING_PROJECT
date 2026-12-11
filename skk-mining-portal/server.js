@@ -242,7 +242,7 @@ async function readSheet(file, sheetName) {
   ws.eachRow({ includeEmpty: false }, row => { const vals = row.values.slice(1).map(cellVal); if (vals.some(x => x !== '')) rows.push(vals); });
   return rows;
 }
-app.post('/api/uploads', auth, allow('supervisor', 'depthead', 'pm', 'hr'), upload.single('file'), async (req, res) => {
+app.post('/api/uploads', auth, allow('supervisor'), upload.single('file'), async (req, res) => {
   const u = req.user, f = req.file;
   if (!f) return bad(res, 'Choose an Excel file (.xlsx, .xls or .csv, up to 10 MB).');
   const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
