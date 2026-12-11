@@ -436,6 +436,16 @@ function vLeaveRegister() {
 /* ---------- UPLOAD ---------- */
 function vUpload() {
   const u = me(), U = S.upl, type = (U && U.type) || S.uplType || REPORT_TYPES[0];
+  const monthlySection = u.role === 'supervisor' ? `<div class="card">
+    <div class="card-h"><h3>${ic('upload')}Monthly Production Workbook</h3><span class="sub">Upload once at the beginning of each reporting month</span></div>
+    <div class="form-grid">
+      <div class="field"><label for="monthlyMonth">Reporting month</label><input class="input" id="monthlyMonth" type="month" required></div>
+      <div class="field"><label for="monthlyFile">SKK Daily Production Report (.xlsx)</label><input class="input" id="monthlyFile" type="file" accept=".xlsx" required></div>
+    </div>
+    <div class="route-note">The server checks sheet order, summary headings and every daily date header before saving. Only one workbook is allowed per month.</div>
+    <div class="actions" style="margin-top:12px"><button class="btn primary" id="monthlySubmit">Validate and upload monthly workbook</button></div>
+    <div id="monthlyMessage" class="sub" style="margin-top:10px" aria-live="polite"></div><div id="monthlyHistory" class="sub" style="margin-top:8px"></div>
+  </div>` : '';
   const isOT = type === 'Overtime Sheet';
   let body = '';
   if (U) {
@@ -450,7 +460,7 @@ function vUpload() {
       <div class="actions" style="margin-top:14px"><button class="btn primary" id="uplSubmit">${isOT ? 'Send for verification' : 'Save to server'}</button></div>
     </div>`;
   }
-  return `<div class="card"><div class="card-h"><h3>${ic('upload')}Upload Excel</h3><span class="sub">Saved on the server with your Employee ID, site and date</span></div>
+  return `${monthlySection}<div class="card"><div class="card-h"><h3>${ic('upload')}Upload Excel</h3><span class="sub">Saved on the server with your Employee ID, site and date</span></div>
     <div class="form-grid">
       <div class="field"><label for="uplType">Report type</label><select class="input" id="uplType">${REPORT_TYPES.map(t => `<option ${t === type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="field"><label for="uplSite">Site</label><select class="input" id="uplSite">${u.sites.map(i => `<option ${U && U.site === SITES[i] ? 'selected' : ''}>${esc(SITES[i])}</option>`).join('')}</select></div>
@@ -974,6 +984,32 @@ function bindView() {
   on('[data-ch-update]', b => { const id = b.dataset.chUpdate; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'update', text: $('#upd-' + id).value }), `Update posted for ${ceoName()}`); });
   on('[data-ch-start]', b => { const id = b.dataset.chStart; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'start' }), 'Marked as started'); });
   on('[data-ch-done]', b => { const id = b.dataset.chDone; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'done', text: ($('#upd-' + id) || {}).value || '' }), `Marked done. ${ceoName()} can see it.`); });
+
+  // Monthly production workbook upload
+  const monthlySubmit = $('#monthlySubmit');
+  if (monthlySubmit) {
+    const monthInput = $('#monthlyMonth'), fileInput = $('#monthlyFile'), message = $('#monthlyMessage'), history = $('#monthlyHistory');
+    monthInput.value = new Date().toISOString().slice(0, 7);
+    api('GET', '/api/monthly-templates').then(rows => {
+      history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
+    }).catch(e => { history.textContent = e.message; });
+    monthlySubmit.onclick = async () => {
+      const file = fileInput.files[0], month = monthInput.value; message.textContent = '';
+      if (!month) { message.textContent = 'Choose the reporting month.'; return; }
+      if (!file || !/\\.xlsx$/i.test(file.name)) { message.textContent = 'Choose an .xlsx workbook.'; return; }
+      if (file.size > 10 * 1024 * 1024) { message.textContent = 'File is over 10 MB.'; return; }
+      const fd = new FormData(); fd.append('month', month); fd.append('file', file);
+      monthlySubmit.disabled = true; monthlySubmit.textContent = 'Validating…';
+      try {
+        const result = await api('POST', '/api/monthly-templates', fd, true);
+        message.textContent = `Validated and saved: ${result.monthName} ${result.month.slice(0,4)}. ${result.dateHeaderRows} date-header rows checked.`;
+        fileInput.value = '';
+        const rows = await api('GET', '/api/monthly-templates');
+        history.textContent = 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ');
+      } catch (e) { message.textContent = e.message; }
+      finally { monthlySubmit.disabled = false; monthlySubmit.textContent = 'Validate and upload monthly workbook'; }
+    };
+  }
 
   // upload
   const f = $('#uplFile'), drop = $('#drop');
