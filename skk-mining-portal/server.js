@@ -234,7 +234,8 @@ const DAILY_FIELDS = [
   { row: 25, category: 'Logistics', name: 'Trailors', unit: 'Amount' },
   { row: 28, category: 'Ore Transportation', name: 'Zawar Consolidation & Transportation', unit: 'Tonne' },
   { row: 29, category: 'Ore Transportation', name: 'Kayad Loading', unit: 'Tonne' },
-  { row: 32, category: 'Kendadih', name: 'Kendadih Production', unit: 'Tonne' }
+  { row: 32, category: 'Kendadih', name: 'Kendadih Production', unit: 'Tonne' },
+  { row: 33, category: 'Kendadih', name: 'Kendadih Development', unit: 'Mtrs' }
 ];
 function validReportDate(month, date) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.slice(0, 7) !== month) return false;
