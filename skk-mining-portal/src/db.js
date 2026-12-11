@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS uploads (
   report_date TEXT, shift TEXT, file_name TEXT, stored_name TEXT, rows INTEGER, cols INTEGER,
   at TEXT, stage TEXT, note TEXT, preview TEXT, log TEXT NOT NULL DEFAULT '[]'
 );
+CREATE TABLE IF NOT EXISTS monthly_templates (
+  id TEXT PRIMARY KEY, report_month TEXT NOT NULL UNIQUE, month_name TEXT NOT NULL,
+  by_id TEXT NOT NULL, by_name TEXT NOT NULL, file_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL, at TEXT NOT NULL, sheet_count INTEGER NOT NULL,
+  date_header_rows INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS leaves (
   id TEXT PRIMARY KEY, by_id TEXT, by_name TEXT, dept TEXT, site TEXT, type TEXT, from_date TEXT, to_date TEXT,
   reason TEXT, cover TEXT, stage TEXT, at TEXT, decided_by TEXT, decided_at TEXT
