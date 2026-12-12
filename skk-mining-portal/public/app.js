@@ -466,7 +466,7 @@ function vUpload() {
   const monthlySection = u.role === 'supervisor' ? `<div class="card">
     <div class="card-h"><h3>${ic('upload')}Monthly Production Workbook</h3><span class="sub">Upload once at the beginning of each reporting month</span></div>
     <div class="form-grid">
-      <div class="field"><label for="monthlyMonth">Reporting month</label><input class="input" id="monthlyMonth" type="month" required></div>
+      
       <div class="field"><label for="monthlyFile">SKK Daily Production Report (.xlsx)</label><input class="input" id="monthlyFile" type="file" accept=".xlsx" required></div>
     </div>
     <div class="route-note">The server checks sheet order, summary headings and every daily date header before saving. Only one workbook is allowed per month.</div>
@@ -1051,7 +1051,7 @@ function bindView() {
       if (!month) { message.textContent = 'Choose the reporting month.'; return; }
       if (!file || !/\.xlsx$/i.test(file.name)) { message.textContent = 'Choose an .xlsx workbook.'; return; }
       if (file.size > 10 * 1024 * 1024) { message.textContent = 'File is over 10 MB.'; return; }
-      const fd = new FormData(); fd.append('month', month); fd.append('file', file);
+      const fd = new FormData(); fd.append('file', file);
       monthlySubmit.disabled = true; monthlySubmit.textContent = 'Validating…';
       try {
         const result = await api('POST', '/api/monthly-templates', fd, true);
