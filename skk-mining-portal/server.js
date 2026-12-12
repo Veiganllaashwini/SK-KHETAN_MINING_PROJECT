@@ -165,6 +165,18 @@ function excelDateKey(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
   return null;
 }
+async function inferReportMonth(filePath) {
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(filePath);
+  const main = wb.getWorksheet('Sheet1');
+  if (!main) return null;
+  let month = null;
+  main.eachRow({ includeEmpty: false }, row => {
+    if (month) return;
+    const firstDay = excelDateKey(row.getCell(4).value);
+    if (firstDay && /^\d{4}-\d{2}-01$/.test(firstDay)) month = firstDay.slice(0, 7);
+  });
+  return month;
+}
 async function validateMonthlyTemplate(filePath, month) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return 'Choose a valid reporting month.';
   const [year, monthNo] = month.split('-').map(Number), monthName = monthLabel(month);
@@ -201,7 +213,7 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
   const f = req.file;
   if (!f) return bad(res, 'Choose the SKK monthly production workbook in .xlsx format (up to 10 MB).');
   const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
-  const month = str(req.body.month, 7);
+  let month = str(req.body.month, 7);\n  if (!month) { try { month = await inferReportMonth(f.path); } catch (e) { return drop('Could not detect the reporting month from Sheet1 date headers.'); } }
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return drop('Choose a valid reporting month.');
   if (db.prepare('SELECT 1 FROM monthly_templates WHERE report_month = ?').get(month))
     return drop('A monthly production template has already been uploaded for this month.');
