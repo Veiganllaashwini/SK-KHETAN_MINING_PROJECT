@@ -448,7 +448,7 @@ function vDailyEntry() {
     <div class="chips" style="margin-bottom:12px">${data.sheets.map((x,i)=>`<button class="chip ${i===(S.workbookTab||0)?'on':''}" data-workbook-tab="${i}">${esc(x.name)} ${i===1?'(Read only)':''}</button>`).join('')}</div>
     <div class="route-note">${sheet.name==='Sheet1'?'Edit the workbook cells directly. Formula cells are locked. Use Save changes to write edits to the monthly workbook.':'This is the linked cumulative analysis sheet. It is read-only.'}</div>
     <div class="table-wrap" style="overflow:auto;max-height:70vh;margin-top:12px"><table style="border-collapse:collapse;min-width:max-content"><tbody>
-    ${sheet.rows.map((row,ri)=>`<tr><th style="position:sticky;left:0;background:var(--surface,#fff);z-index:1;padding:5px 8px;border:1px solid var(--line,#ddd)">${ri+1}</th>${row.map((cell,ci)=>{const v=cell.value;const formula=v&&typeof v==='object'&&v.formula;const value=formula?(v.value??''):v;const editable=sheet.name==='Sheet1'&&cell.editable;return `<td style="padding:0;border:1px solid var(--line,#ddd);min-width:92px;max-width:220px"><input ${editable?'data-workbook-cell="'+cell.address+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="box-sizing:border-box;width:100%;min-width:92px;border:0;padding:7px 8px;background:${editable?'transparent':'var(--surface-2,#f4f5f6)'};color:inherit;font:inherit"></td>`;}).join('')}</tr>`).join('')}
+    ${sheet.rows.map((row,ri)=>`<tr><th style="position:sticky;left:0;background:var(--surface,#fff);z-index:1;padding:5px 8px;border:1px solid var(--line,#ddd)">${ri+1}</th>${row.map((cell,ci)=>{const v=cell.value;const formula=v&&typeof v==='object'&&v.formula;const value=formula?(v.value??''):v;const editable=sheet.name==='Sheet1'&&cell.editable;return `<td style="padding:0;border:1px solid var(--line,#ddd);min-width:92px;max-width:220px"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="box-sizing:border-box;width:100%;min-width:92px;border:0;padding:7px 8px;background:${editable?'transparent':'var(--surface-2,#f4f5f6)'};color:inherit;font:inherit"></td>`;}).join('')}</tr>`).join('')}
     </tbody></table></div>
     <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'?'<button class="btn primary" id="workbookSave">Save changes</button>':''}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
     <div class="sub" id="workbookMessage" style="margin-top:10px" aria-live="polite"></div></div>`;
@@ -1019,10 +1019,11 @@ function bindView() {
   on('[data-workbook-tab]', b => { S.workbookTab = +b.dataset.workbookTab; render(); });
   const workbookSave = $('#workbookSave');
   if (workbookSave) workbookSave.onclick = async () => {
-    const edits = [...document.querySelectorAll('[data-workbook-cell]')].map(input => {
+    const edits = [...document.querySelectorAll('[data-workbook-cell]')].filter(input => input.value !== input.dataset.original).map(input => {
       const raw = input.value.trim();
       return { address: input.dataset.workbookCell, value: raw === '' ? null : (/^-?(?:\\d+\\.?\\d*|\\.\\d+)$/.test(raw) ? Number(raw) : raw) };
     });
+    if (!edits.length) { const m=$('#workbookMessage'); if(m)m.textContent='No cell changes to save.'; return; }
     workbookSave.disabled = true; workbookSave.textContent = 'Saving…';
     const message = $('#workbookMessage');
     try {
