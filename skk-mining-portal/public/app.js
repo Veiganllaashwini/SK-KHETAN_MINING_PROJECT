@@ -1067,8 +1067,14 @@ function bindView() {
     } catch(e) { if(message)message.textContent=e.message; }
     finally { const b=$('#workbookSave'); if(b){b.disabled=false;b.textContent='Save changes';} }
   };
-  if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonths) {
-    api('GET','/api/monthly-templates').then(rows => { S.workbookMonths=rows; render(); }).catch(e=>toast(e.message));
+  if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonthsLoaded && !S.workbookMonthsLoading) {
+    S.workbookMonthsLoading = true;
+    api('GET','/api/monthly-templates').then(rows => {
+      S.workbookMonths = Array.isArray(rows) ? rows : [];
+      S.workbookMonthsLoaded = true;
+      render();
+    }).catch(e=>toast('Could not load uploaded production months: ' + e.message))
+      .finally(() => { S.workbookMonthsLoading = false; });
   }
   // Monthly production workbook upload
   const monthlySubmit = $('#monthlySubmit');
@@ -1088,7 +1094,9 @@ function bindView() {
         message.textContent = `Validated and saved: ${result.monthName} ${result.month.slice(0,4)}. ${result.dateHeaderRows} date-header rows checked.`;
         fileInput.value = '';
         const rows = await api('GET', '/api/monthly-templates');
-        history.textContent = 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ');
+        S.workbookMonths = Array.isArray(rows) ? rows : [];
+        S.workbookMonthsLoaded = true;
+        history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
       } catch (e) { message.textContent = e.message; }
       finally { monthlySubmit.disabled = false; monthlySubmit.textContent = 'Validate and upload monthly workbook'; }
     };
