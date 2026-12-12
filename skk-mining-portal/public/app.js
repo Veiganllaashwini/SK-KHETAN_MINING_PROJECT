@@ -461,12 +461,12 @@ function vDailyEntry() {
       if (ci === 4) parts.push('background:#FFF2CC');
       if (ci === 7) parts.push('background:#DDEBF7');
       if (ci === 1 && cell.value) parts.push('font-weight:700;background:#D9EAD3');
-      if (typeof cell.value === 'string' && /^Total$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183');
+      if (typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183');
       if (typeof cell.value === 'string' && /Monthly\\s*Target/i.test(cell.value)) parts.push('font-weight:700');
       if (typeof cell.value === 'string' && /\\b\\d{1,2}(st|nd|rd|th)\\b.*20\\d{2}/i.test(cell.value)) parts.push('font-weight:700;background:#DCE6F1');
     }
     if (sheet.name === 'Sheet1' && ri === 1 && ci >= 3) parts.push('font-weight:700;background:#DCE6F1');
-    if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^Total$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183');
+    if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183');
     return parts.join(';');
   };
   return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">Sheet1 is editable; ${esc(data.monthName)} analysis is read-only</span></div>
