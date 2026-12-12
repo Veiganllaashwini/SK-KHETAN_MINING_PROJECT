@@ -444,11 +444,43 @@ function vDailyEntry() {
     <div class="sub" id="workbookMessage" style="margin-top:10px">${(S.workbookMonths||[]).length?'Select an uploaded monthly workbook.':'Upload a monthly production workbook first from Upload Excel.'}</div></div>`;
   const sheet = data.sheets[S.workbookTab || 0];
   const colLetter = n => { let s=''; while(n){let r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s; };
-  return `<div class="card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">Edit cells in Sheet1; analysis is read-only</span></div>
+  const leftA = 42, leftB = leftA + (sheet.widths?.[0] || 220);
+  const cellCss = (cell, ri, ci) => {
+    const st = cell.style || {}, parts = [];
+    if (st.fill) parts.push('background:'+st.fill);
+    if (st.bold) parts.push('font-weight:700');
+    if (st.italic) parts.push('font-style:italic');
+    if (st.fontColor) parts.push('color:'+st.fontColor);
+    if (st.fontSize) parts.push('font-size:'+Math.min(18,st.fontSize)+'px');
+    if (st.horizontal) parts.push('text-align:'+st.horizontal);
+    if (st.vertical) parts.push('vertical-align:'+st.vertical);
+    if (st.wrap) parts.push('white-space:normal');
+    if (sheet.name === 'September') {
+      if (ri === 3) parts.push('background:#DCE6F1;font-weight:700');
+      if (ri === 4) parts.push('font-weight:700');
+      if (ci === 4) parts.push('background:#FFF2CC');
+      if (ci === 7) parts.push('background:#DDEBF7');
+      if (ci === 1 && cell.value) parts.push('font-weight:700;background:#D9EAD3');
+      if (typeof cell.value === 'string' && /^Total$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183');
+      if (typeof cell.value === 'string' && /Monthly\\s*Target/i.test(cell.value)) parts.push('font-weight:700');
+      if (typeof cell.value === 'string' && /\\b\\d{1,2}(st|nd|rd|th)\\b.*20\\d{2}/i.test(cell.value)) parts.push('font-weight:700;background:#DCE6F1');
+    }
+    if (sheet.name === 'Sheet1' && ri === 1 && ci >= 3) parts.push('font-weight:700;background:#DCE6F1');
+    if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^Total$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183');
+    return parts.join(';');
+  };
+  return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">Sheet1 is editable; ${esc(data.monthName)} analysis is read-only</span></div>
     <div class="chips" style="margin-bottom:12px">${data.sheets.map((x,i)=>`<button class="chip ${i===(S.workbookTab||0)?'on':''}" data-workbook-tab="${i}">${esc(x.name)} ${i===1?'(Read only)':''}</button>`).join('')}</div>
-    <div class="route-note">${sheet.name==='Sheet1'?'Edit the workbook cells directly. Formula cells are locked. Use Save changes to write edits to the monthly workbook.':'This is the linked cumulative analysis sheet. It is read-only.'}</div>
-    <div class="table-wrap" style="overflow:auto;max-height:70vh;margin-top:12px"><table style="border-collapse:collapse;min-width:max-content"><tbody>
-    ${sheet.rows.map((row,ri)=>`<tr><th style="position:sticky;left:0;background:var(--surface,#fff);z-index:1;padding:5px 8px;border:1px solid var(--line,#ddd)">${ri+1}</th>${row.map((cell,ci)=>{const v=cell.value;const formula=v&&typeof v==='object'&&v.formula;const value=formula?(v.value??''):v;const editable=sheet.name==='Sheet1'&&cell.editable;return `<td style="padding:0;border:1px solid var(--line,#ddd);min-width:92px;max-width:220px"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="box-sizing:border-box;width:100%;min-width:92px;border:0;padding:7px 8px;background:${editable?'transparent':'var(--surface-2,#f4f5f6)'};color:inherit;font:inherit"></td>`;}).join('')}</tr>`).join('')}
+    <div class="route-note">${sheet.name==='Sheet1'?'Columns A and B stay fixed while you scroll across the daily columns. Edit the cells directly; formula and date cells are locked.':'The September analysis is linked to Sheet1. B1, B2, C1 and C2 are retained as the analysis day-count inputs. This sheet is read-only.'}</div>
+    <div class="workbook-scroll" style="max-height:70vh;margin-top:12px"><table class="workbook-table"><tbody>
+    ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.rowHeights?.[ri] || 22}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, value=formula?(v.value??''):v, editable=sheet.name==='Sheet1'&&cell.editable;
+      const width=sheet.widths?.[ci] || 110, sticky=sheet.name==='Sheet1'&&ci<2;
+      const left=ci===0?leftA:leftB;
+      const style=`width:${width}px;min-width:${width}px;max-width:${width}px;${sticky?'position:sticky;left:'+left+'px;z-index:3;':''}${cellCss(cell,ri,ci)}`;
+      const inputStyle=`width:100%;height:100%;box-sizing:border-box;border:0;padding:6px 8px;background:transparent;color:inherit;font:inherit;text-align:inherit;white-space:inherit;`;
+      return `<td class="workbook-cell ${sticky?'workbook-sticky':''} ${sheet.name==='September'&&ci===4?'summary-target':''} ${sheet.name==='September'&&ci===7?'summary-achieved':''}" style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="${inputStyle}"></td>`;
+    }).join('')}</tr>`).join('')}
     </tbody></table></div>
     <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'?'<button class="btn primary" id="workbookSave">Save changes</button>':''}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
     <div class="sub" id="workbookMessage" style="margin-top:10px" aria-live="polite"></div></div>`;
