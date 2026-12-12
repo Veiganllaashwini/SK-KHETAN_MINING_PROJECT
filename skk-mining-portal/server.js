@@ -237,7 +237,7 @@ function workbookGrid(ws, editable) {
     const row = ws.getRow(r), cells = [];
     for (let c = 1; c <= ws.columnCount; c++) {
       const cell = row.getCell(c), value = workbookCellValue(cell);
-      cells.push({ address: cell.address, value, editable: !!editable && !(value && typeof value === 'object' && value.formula) });
+      cells.push({ address: cell.address, value, editable: !!editable && cell.type !== ExcelJS.ValueType.Date && !(value && typeof value === 'object' && value.formula) });
     }
     rows.push(cells);
   }
