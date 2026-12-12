@@ -213,7 +213,8 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
   const f = req.file;
   if (!f) return bad(res, 'Choose the SKK monthly production workbook in .xlsx format (up to 10 MB).');
   const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
-  let month = str(req.body.month, 7);\n  if (!month) { try { month = await inferReportMonth(f.path); } catch (e) { return drop('Could not detect the reporting month from Sheet1 date headers.'); } }
+  let month = str(req.body.month, 7);
+  if (!month) { try { month = await inferReportMonth(f.path); } catch (e) { return drop('Could not detect the reporting month from Sheet1 date headers.'); } }
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return drop('Choose a valid reporting month.');
   if (db.prepare('SELECT 1 FROM monthly_templates WHERE report_month = ?').get(month))
     return drop('A monthly production template has already been uploaded for this month.');
