@@ -244,17 +244,42 @@ function workbookCellValue(cell) {
   }
   return v;
 }
+function excelColor(color) {
+  if (!color) return null;
+  if (color.argb) return '#' + color.argb.slice(-6);
+  if (color.rgb) return '#' + color.rgb.slice(-6);
+  return null;
+}
 function workbookGrid(ws, editable) {
   const rows = [];
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r), cells = [];
     for (let c = 1; c <= ws.columnCount; c++) {
       const cell = row.getCell(c), value = workbookCellValue(cell);
-      cells.push({ address: cell.address, value, editable: !!editable && cell.type !== ExcelJS.ValueType.Date && !(value && typeof value === 'object' && value.formula) });
+      const fill = cell.fill && cell.fill.type === 'pattern' && cell.fill.pattern === 'solid' ? excelColor(cell.fill.fgColor) : null;
+      const fontColor = excelColor(cell.font && cell.font.color);
+      const border = {};
+      for (const side of ['top','right','bottom','left']) {
+        const edge = cell.border && cell.border[side];
+        if (edge && edge.style) border[side] = { style: edge.style, color: excelColor(edge.color) || '#B7C3CC' };
+      }
+      cells.push({
+        address: cell.address, value,
+        editable: !!editable && cell.type !== ExcelJS.ValueType.Date && !(value && typeof value === 'object' && value.formula),
+        style: { fill, bold: !!(cell.font && cell.font.bold), italic: !!(cell.font && cell.font.italic),
+          fontColor, fontSize: cell.font && cell.font.size || null,
+          horizontal: cell.alignment && cell.alignment.horizontal || null,
+          vertical: cell.alignment && cell.alignment.vertical || null,
+          wrap: !!(cell.alignment && cell.alignment.wrapText), border }
+      });
     }
     rows.push(cells);
   }
-  return { name: ws.name, rows, rowCount: ws.rowCount, columnCount: ws.columnCount };
+  const widths = [];
+  for (let c = 1; c <= ws.columnCount; c++) widths.push(Math.max(64, Math.min(320, Math.round(((ws.getColumn(c).width || 12) * 7) + 18))));
+  return { name: ws.name, rows, rowCount: ws.rowCount, columnCount: ws.columnCount, widths,
+    rowHeights: rows.map((_, i) => ws.getRow(i + 1).height || 22),
+    merges: ws.model && ws.model.merges || [] };
 }
 app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, res) => {
   const month = str(req.params.month, 7), template = dailyTemplate(month);
