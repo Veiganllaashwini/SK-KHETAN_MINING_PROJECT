@@ -435,39 +435,30 @@ function vLeaveRegister() {
 }
 
 
-/* ---------- DAILY PRODUCTION ENTRY ---------- */
+/* ---------- MONTHLY WORKBOOK SPREADSHEET ---------- */
 function vDailyEntry() {
-  const month = S.dailyMonth || TODAY.slice(0, 7), date = S.dailyDate || TODAY;
-  const data = S.dailyData && S.dailyData.month === month && S.dailyData.date === date ? S.dailyData : null;
-  const groups = {};
-  (data ? data.fields : []).forEach(f => (groups[f.category] ||= []).push(f));
-  return `<div class="card">
-    <div class="card-h"><h3>${ic('daily-entry')}Daily Production Entry</h3><span class="sub">Enter or correct figures for any reporting date</span></div>
-    <div class="form-grid">
-      <div class="field"><label for="dailyMonth">Reporting month</label><input class="input" id="dailyMonth" type="month" value="${esc(month)}"></div>
-      <div class="field"><label for="dailyDate">Reporting date</label><input class="input" id="dailyDate" type="date" value="${esc(date)}" max="${TODAY}"></div>
-    </div>
-    <div class="actions" style="margin-top:12px"><button class="btn" id="dailyLoad">Load date</button>${data ? `<a class="btn sm" href="/api/daily-production/${encodeURIComponent(month)}/download">Download updated monthly workbook</a>` : ''}</div>
-    <div id="dailyMessage" class="sub" style="margin-top:10px" aria-live="polite"></div>
-  </div>
-  ${data ? `<form id="dailyForm">${Object.entries(groups).map(([category, fields]) => `<div class="card"><div class="card-h"><h3>${esc(category)}</h3><span class="sub">${fields.length} production lines</span></div>
-    <div class="table-wrap"><table><thead><tr><th>Particulars</th><th>UOM</th><th style="min-width:170px">Daily figure</th></tr></thead><tbody>
-    ${fields.map(f => `<tr><td>${esc(f.name)}</td><td>${esc(f.unit)}</td><td><input class="input daily-value" data-row="${f.row}" type="number" min="0" step="any" inputmode="decimal" placeholder="Leave blank if not applicable" value="${data.values && data.values[String(f.row)] != null ? esc(data.values[String(f.row)]) : ''}"></td></tr>`).join('')}
-    </tbody></table></div></div>`).join('')}
-    <div class="route-note">Leave a figure blank when that production line does not apply for the selected date. Blank values are saved as blank, not zero. Previously saved dates can be loaded and corrected.</div>
-    <div class="actions" style="margin-top:14px"><button class="btn primary" type="submit" id="dailySave">Save / Update daily figures</button></div>
-  </form>` : `<div class="card"><div class="empty">Choose a month and date, then select Load date. A validated monthly workbook must already be uploaded.</div></div>`}
-`;
+  const data = S.workbookData, month = S.workbookMonth || '';
+  if (!data) return `<div class="card"><div class="card-h"><h3>Monthly Production Workbook</h3><span class="sub">Edit the original Sheet1 grid</span></div>
+    <div class="field"><label for="workbookMonth">Uploaded workbook</label><select class="input" id="workbookMonth"><option value="">Choose a month</option>${(S.workbookMonths || []).map(x => `<option value="${esc(x.report_month)}" ${x.report_month===month?'selected':''}>${esc(x.month_name)} ${esc(x.report_month.slice(0,4))}</option>`).join('')}</select></div>
+    <div class="actions" style="margin-top:12px"><button class="btn primary" id="workbookLoad" ${(S.workbookMonths||[]).length?'':'disabled'}>Open workbook</button></div>
+    <div class="sub" id="workbookMessage" style="margin-top:10px">${(S.workbookMonths||[]).length?'Select an uploaded monthly workbook.':'Upload a monthly production workbook first from Upload Excel.'}</div></div>`;
+  const sheet = data.sheets[S.workbookTab || 0];
+  const colLetter = n => { let s=''; while(n){let r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s; };
+  return `<div class="card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">Edit cells in Sheet1; analysis is read-only</span></div>
+    <div class="chips" style="margin-bottom:12px">${data.sheets.map((x,i)=>`<button class="chip ${i===(S.workbookTab||0)?'on':''}" data-workbook-tab="${i}">${esc(x.name)} ${i===1?'(Read only)':''}</button>`).join('')}</div>
+    <div class="route-note">${sheet.name==='Sheet1'?'Edit the workbook cells directly. Formula cells are locked. Use Save changes to write edits to the monthly workbook.':'This is the linked cumulative analysis sheet. It is read-only.'}</div>
+    <div class="table-wrap" style="overflow:auto;max-height:70vh;margin-top:12px"><table style="border-collapse:collapse;min-width:max-content"><tbody>
+    ${sheet.rows.map((row,ri)=>`<tr><th style="position:sticky;left:0;background:var(--surface,#fff);z-index:1;padding:5px 8px;border:1px solid var(--line,#ddd)">${ri+1}</th>${row.map((cell,ci)=>{const v=cell.value;const formula=v&&typeof v==='object'&&v.formula;const value=formula?(v.value??''):v;const editable=sheet.name==='Sheet1'&&cell.editable;return `<td style="padding:0;border:1px solid var(--line,#ddd);min-width:92px;max-width:220px"><input ${editable?'data-workbook-cell="'+cell.address+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="box-sizing:border-box;width:100%;min-width:92px;border:0;padding:7px 8px;background:${editable?'transparent':'var(--surface-2,#f4f5f6)'};color:inherit;font:inherit"></td>`;}).join('')}</tr>`).join('')}
+    </tbody></table></div>
+    <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'?'<button class="btn primary" id="workbookSave">Save changes</button>':''}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
+    <div class="sub" id="workbookMessage" style="margin-top:10px" aria-live="polite"></div></div>`;
 }
-async function loadDailyEntry() {
-  const month = $('#dailyMonth') ? $('#dailyMonth').value : (S.dailyMonth || TODAY.slice(0, 7));
-  const date = $('#dailyDate') ? $('#dailyDate').value : (S.dailyDate || TODAY);
-  const message = $('#dailyMessage');
-  S.dailyMonth = month; S.dailyDate = date; S.dailyData = null;
-  try {
-    S.dailyData = await api('GET', `/api/daily-production?month=${encodeURIComponent(month)}&date=${encodeURIComponent(date)}`);
-    render();
-  } catch (e) { if (message) message.textContent = e.message; else toast(e.message); }
+async function loadMonthlyWorkbook() {
+  const month = $('#workbookMonth')?.value || S.workbookMonth;
+  if (!month) return;
+  S.workbookMonth = month;
+  try { S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(month)}`); S.workbookTab = 0; render(); }
+  catch(e) { const m=$('#workbookMessage'); if(m)m.textContent=e.message; else toast(e.message); }
 }
 /* ---------- UPLOAD ---------- */
 function vUpload() {
@@ -1022,29 +1013,30 @@ function bindView() {
   on('[data-ch-done]', b => { const id = b.dataset.chDone; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'done', text: ($('#upd-' + id) || {}).value || '' }), `Marked done. ${ceoName()} can see it.`); });
 
 
-  // Daily production entry and correction
-  const dailyLoad = $('#dailyLoad');
-  if (dailyLoad) dailyLoad.onclick = () => loadDailyEntry();
-  const dailyForm = $('#dailyForm');
-  if (dailyForm) dailyForm.onsubmit = async e => {
-    e.preventDefault();
-    const values = {};
-    dailyForm.querySelectorAll('.daily-value').forEach(input => { values[input.dataset.row] = input.value === '' ? null : input.value; });
-    const save = $('#dailySave'), msg = $('#dailyMessage');
-    save.disabled = true; save.textContent = 'Saving…';
+  // Monthly workbook spreadsheet editing
+  const workbookLoad = $('#workbookLoad'); if (workbookLoad) workbookLoad.onclick = loadMonthlyWorkbook;
+  const workbookBack = $('#workbookBack'); if (workbookBack) workbookBack.onclick = () => { S.workbookData = null; render(); };
+  on('[data-workbook-tab]', b => { S.workbookTab = +b.dataset.workbookTab; render(); });
+  const workbookSave = $('#workbookSave');
+  if (workbookSave) workbookSave.onclick = async () => {
+    const edits = [...document.querySelectorAll('[data-workbook-cell]')].map(input => {
+      const raw = input.value.trim();
+      return { address: input.dataset.workbookCell, value: raw === '' ? null : (/^-?(?:\\d+\\.?\\d*|\\.\\d+)$/.test(raw) ? Number(raw) : raw) };
+    });
+    workbookSave.disabled = true; workbookSave.textContent = 'Saving…';
+    const message = $('#workbookMessage');
     try {
-      const result = await api('POST', '/api/daily-production', { month: S.dailyMonth, date: S.dailyDate, values });
-      await loadDailyEntry();
-      const m = $('#dailyMessage'); if (m) m.textContent = result.message;
-    } catch (err) { if (msg) msg.textContent = err.message; }
-    finally { const b = $('#dailySave'); if (b) { b.disabled = false; b.textContent = 'Save / Update daily figures'; } }
+      const result = await api('POST', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}/cells`, { edits });
+      if (message) message.textContent = result.message;
+      S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}`);
+      render();
+      const m=$('#workbookMessage'); if(m)m.textContent=result.message;
+    } catch(e) { if(message)message.textContent=e.message; }
+    finally { const b=$('#workbookSave'); if(b){b.disabled=false;b.textContent='Save changes';} }
   };
-  if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.dailyData) {
-    const month = $('#dailyMonth'); if (month) month.value = S.dailyMonth || TODAY.slice(0, 7);
-    const date = $('#dailyDate'); if (date) date.value = S.dailyDate || TODAY;
-    loadDailyEntry();
+  if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonths) {
+    api('GET','/api/monthly-templates').then(rows => { S.workbookMonths=rows; render(); }).catch(e=>toast(e.message));
   }
-
   // Monthly production workbook upload
   const monthlySubmit = $('#monthlySubmit');
   if (monthlySubmit) {
