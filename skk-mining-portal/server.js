@@ -217,6 +217,70 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
   res.json({ ok: true, id, month, monthName: validation.monthName, dateHeaderRows: validation.dateHeaderRows });
 });
 
+/* ---------------- monthly workbook spreadsheet editor ---------------- */
+function workbookCellValue(cell) {
+  const v = cell.value;
+  if (v == null) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object') {
+    if (v.formula) return { formula: v.formula, value: v.result ?? '' };
+    if (v.richText) return v.richText.map(x => x.text).join('');
+    if (v.text) return v.text;
+    if (v.result !== undefined) return v.result;
+    return '';
+  }
+  return v;
+}
+function workbookGrid(ws, editable) {
+  const rows = [];
+  for (let r = 1; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r), cells = [];
+    for (let c = 1; c <= ws.columnCount; c++) {
+      const cell = row.getCell(c), value = workbookCellValue(cell);
+      cells.push({ address: cell.address, value, editable: !!editable && !(value && typeof value === 'object' && value.formula) });
+    }
+    rows.push(cells);
+  }
+  return { name: ws.name, rows, rowCount: ws.rowCount, columnCount: ws.columnCount };
+}
+app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, res) => {
+  const month = str(req.params.month, 7), template = dailyTemplate(month);
+  if (!template) return bad(res, 'Monthly workbook not found.', 404);
+  const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
+  if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
+  try {
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
+    const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
+    if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
+    res.json({ month, monthName: template.month_name, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
+  } catch (e) { console.error('Workbook read failed:', e); return bad(res, 'Could not open this monthly workbook.'); }
+});
+app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async (req, res) => {
+  const month = str(req.params.month, 7), template = dailyTemplate(month), edits = req.body && req.body.edits;
+  if (!template) return bad(res, 'Monthly workbook not found.', 404);
+  if (!Array.isArray(edits) || !edits.length || edits.length > 500) return bad(res, 'Submit between 1 and 500 cell changes.');
+  const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
+  if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
+  try {
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
+    const ws = wb.getWorksheet('Sheet1');
+    if (!ws) return bad(res, 'Sheet1 is missing.', 422);
+    for (const edit of edits) {
+      const address = str(edit.address, 8);
+      if (!/^[A-Z]{1,3}[1-9][0-9]{0,4}$/.test(address)) return bad(res, 'Invalid cell address.');
+      const cell = ws.getCell(address);
+      if (cell.value && typeof cell.value === 'object' && cell.value.formula) return bad(res, 'Formula cells cannot be overwritten.');
+      if (edit.value === null || edit.value === '') cell.value = null;
+      else if (typeof edit.value === 'number' && Number.isFinite(edit.value)) cell.value = edit.value;
+      else if (typeof edit.value === 'string' && edit.value.length <= 500) cell.value = edit.value;
+      else return bad(res, 'Cell values must be text, numbers, or blank (maximum 500 characters).');
+    }
+    wb.calcProperties = { ...(wb.calcProperties || {}), calcMode: 'auto', fullCalcOnLoad: true, forceFullCalc: true };
+    await wb.xlsx.writeFile(p);
+    res.json({ ok: true, updated: edits.length, message: 'Sheet1 changes saved. Excel will recalculate the linked analysis formulas when the workbook is opened.' });
+  } catch (e) { console.error('Workbook cell update failed:', e); return bad(res, 'Could not save workbook changes.'); }
+});
+
 /* ---------------- daily production entry ---------------- */
 const DAILY_FIELDS = [
   { row: 3, category: 'Dariba', name: 'RD Mines', unit: 'Blast' },
