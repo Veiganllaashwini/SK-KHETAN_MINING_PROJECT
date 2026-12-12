@@ -184,7 +184,7 @@ async function validateMonthlyTemplate(filePath, month) {
   const expected = Array.from({ length: days }, (_, i) => new Date(Date.UTC(year, monthNo - 1, i + 1)).toISOString().slice(0, 10));
   const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(filePath);
   if (wb.worksheets.length !== 2 || wb.worksheets.map(s => s.name).join('|') !== `Sheet1|${monthName}`)
-    return `Incorrect Excel uploaded. Required sheet order: Sheet1, ${monthName}, Sheet2.`;
+    return `Incorrect Excel uploaded. Required sheet order: Sheet1, ${monthName}.`;
   const main = wb.getWorksheet('Sheet1'); let dateHeaderRows = 0, summaryHeaderFound = false;
   let mismatch = false;
   main.eachRow({ includeEmpty: false }, row => {
