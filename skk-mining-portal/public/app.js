@@ -1041,14 +1041,12 @@ function bindView() {
   // Monthly production workbook upload
   const monthlySubmit = $('#monthlySubmit');
   if (monthlySubmit) {
-    const monthInput = $('#monthlyMonth'), fileInput = $('#monthlyFile'), message = $('#monthlyMessage'), history = $('#monthlyHistory');
-    monthInput.value = new Date().toISOString().slice(0, 7);
+    const fileInput = $('#monthlyFile'), message = $('#monthlyMessage'), history = $('#monthlyHistory');
     api('GET', '/api/monthly-templates').then(rows => {
       history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
     }).catch(e => { history.textContent = e.message; });
     monthlySubmit.onclick = async () => {
-      const file = fileInput.files[0], month = monthInput.value; message.textContent = '';
-      if (!month) { message.textContent = 'Choose the reporting month.'; return; }
+      const file = fileInput.files[0]; message.textContent = '';
       if (!file || !/\.xlsx$/i.test(file.name)) { message.textContent = 'Choose an .xlsx workbook.'; return; }
       if (file.size > 10 * 1024 * 1024) { message.textContent = 'File is over 10 MB.'; return; }
       const fd = new FormData(); fd.append('file', file);
