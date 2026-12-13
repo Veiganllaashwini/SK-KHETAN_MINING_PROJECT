@@ -945,6 +945,27 @@ function scoreTable(list) {
   </tbody></table></div><div style="font-size:.78rem;color:var(--faint);margin-top:6px">* Sample figures until the matching Excel templates are connected. Production and last upload are live.</div>`;
 }
 function vScorecard() { return `<div class="card"><div class="card-h"><h3>${ic('scorecard')}Site scorecard — all mining sites</h3><span class="sub">Production as of ${esc(AS_OF.label)}</span></div>${scoreTable(SD)}</div>`; }
+function approvedExcelInsights() {
+  const reports = load().uploads.filter(x => x.stage === 'approved' && x.type === 'Daily Production Report' && Array.isArray(x.preview) && x.preview.length > 1);
+  if (!reports.length) return `<div class="card"><div class="card-h"><h3>${ic('chart')}Approved Excel production — CEO view</h3></div><div class="empty">No fully approved Daily Production Reports yet. Graphs will appear here after both approval levels are complete.</div></div>`;
+  const latest = reports.slice(0, 12), sums = new Map();
+  latest.forEach(report => {
+    const headers = report.preview[0] || [];
+    headers.forEach((h, i) => {
+      const label = String(h || '').trim();
+      if (!label || /date|shift|remarks|comment|name|location|face/i.test(label)) return;
+      let total = 0, count = 0;
+      report.preview.slice(1).forEach(row => {
+        const raw = row[i], value = typeof raw === 'number' ? raw : Number(String(raw ?? '').replace(/,/g, '').trim());
+        if (raw !== '' && raw != null && Number.isFinite(value)) { total += value; count++; }
+      });
+      if (count) sums.set(label, (sums.get(label) || 0) + total);
+    });
+  });
+  const values = [...sums.entries()].sort((x,y) => y[1]-x[1]).slice(0,6), max = Math.max(1,...values.map(x=>x[1]));
+  const bars = values.map(([label,value]) => `<div class="bar-row"><span class="nm">${esc(label)}</span><div class="track"><i style="width:${Math.max(2,value/max*100)}%;background:var(--blue)"></i></div><span class="pct">${fmtN(value,1)}</span></div>`).join('');
+  return `<div class="card"><div class="card-h"><h3>${ic('chart')}Approved Excel production — CEO view</h3><span class="sub">${reports.length} fully approved report(s)</span></div><div class="route-note">Aggregated numeric columns from the latest approved Daily Production Reports only. Pending and returned files are excluded.</div>${values.length ? bars : '<div class="empty">The approved reports do not contain numeric columns to graph.</div>'}<div class="sub" style="margin-top:10px">Reports included: ${latest.map(x=>esc(x.site+' · '+x.date)).join(' | ')}</div></div>`;
+}
 function vCEODash() {
   const k = ceoKPIs(), cats = ['All', ...CAT_ORDER.filter(c => LINES.some(l => l.cat === c))], d = load();
   const shown = S.ceoCat === 'All' ? LINES : LINES.filter(l => l.cat === S.ceoCat);
@@ -953,6 +974,7 @@ function vCEODash() {
   return `<section class="welcome">${RIDGE}<div style="position:relative;z-index:1"><h1>Mining Control Tower</h1><p>${SITES.length} mining sites · ${k.n} production lines · as of ${esc(AS_OF.label)} (day ${AS_OF.day} of ${AS_OF.days})</p></div>
     <button class="btn red" id="tvBtn" style="position:relative;z-index:1">${ic('tv')}Start TV mode</button></section>
   ${dataNote()}
+  ${approvedExcelInsights()}
   <div class="grid g4">
     ${stat('chart', k.eq < .9 ? 'r' : 'g', 'Achievement (MTD)', fmtP(k.eq, 1), 'equal-weighted')}
     <div class="card stat"><div class="ic g">${ic('approvals')}</div><div><div class="lbl">Lines on track</div><div class="val">${k.c['On Track'] + k.c.Exceeding}<small>of ${k.n}</small></div>
