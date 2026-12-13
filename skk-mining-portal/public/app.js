@@ -105,11 +105,11 @@ function fmtDT(iso) { const d = new Date(iso); return d.toLocaleDateString('en-I
 const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / 864e5);
 const addDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const yesterday = () => addDays(TODAY, -1);
-function stageLabel(st, dept) { return ({ dh: `With ${dept || 'Dept'} Head`, pm: 'With Project Manager', hr: 'With HR', hohr: 'With Head Office HR', ceo: 'With CEO', done: 'Done', rejected: 'Returned', saved: 'Saved' })[st]; }
+function stageLabel(st, dept) { return ({ dh: `With ${dept || 'Dept'} Head`, pm: 'With Project Manager', approved: 'Approved by both levels', returned: 'Returned to Supervisor', hr: 'With HR', hohr: 'With Head Office HR', ceo: 'With CEO', done: 'Done', rejected: 'Returned', saved: 'Saved' })[st]; }
 function stagePill(it, kind) {
   const st = it.stage; let txt = stageLabel(st, it.dept);
   if (st === 'done') txt = kind === 'ot' || it.type === 'Overtime Sheet' ? 'Accepted by HR' : 'Approved';
-  const c = { done: 'good', saved: 'good', rejected: 'bad' }[st] || 'warn'; return `<span class="pill ${c}">${txt}</span>`;
+  const c = { done: 'good', approved: 'good', saved: 'good', rejected: 'bad', returned: 'bad' }[st] || 'warn'; return `<span class="pill ${c}">${txt}</span>`;
 }
 
 /* ---------- module figures per site (SAMPLE until real Excel templates are mapped) ---------- */
@@ -160,8 +160,9 @@ function mine(it) { const u = me(), k = ROLE_STAGE[u.role]; return !!k && it.sta
 // Leave approval: supervisors -> own Dept Head; Dept Heads, PMs, Head Office HR -> CEO only; Site HR -> Head Office HR
 const leaveKey = u => u.role === 'ceo' ? 'ceo' : u.role === 'depthead' ? 'dh' : isHO(u) ? 'hohr' : null;
 function leaveMine(l) { const u = me(), k = leaveKey(u); return !!k && l.byId !== S.uid && l.stage === k && (k !== 'dh' || l.dept === u.dept); }
-function queues() { const d = load(); return { ot: d.ot.filter(mine), lv: d.leaves.filter(leaveMine), up: d.uploads.filter(u => u.type === 'Overtime Sheet' && mine(u)) }; }
-function pendingCount() { const q = queues(); return q.ot.length + q.lv.length + q.up.length; }
+function reportMine(it) { const u = me(); return (u.role === 'depthead' && it.stage === 'dh' && it.dept === u.dept) || (u.role === 'pm' && it.stage === 'pm' && u.sites.length === 1 && u.sites.includes(SITES.indexOf(it.site))); }
+function queues() { const d = load(); return { ot: d.ot.filter(mine), lv: d.leaves.filter(leaveMine), up: d.uploads.filter(u => u.type === 'Overtime Sheet' && mine(u)), reports: d.uploads.filter(reportMine) }; }
+function pendingCount() { const q = queues(); return q.ot.length + q.lv.length + q.up.length + q.reports.length; }
 function openTasks() { return load().ch.filter(c => c.owner === S.uid && c.status !== 'done'); }
 
 /* ---------- login ---------- */
@@ -311,7 +312,7 @@ function uploadsTable(rows, opts = {}) {
   if (!rows.length) return `<div class="empty">No uploads yet.</div>`;
   return `<div class="tbl-wrap"><table><thead><tr><th>ID</th>${opts.by ? '<th>Uploaded by</th>' : ''}<th>Report</th><th>Site</th><th>File</th><th class="r">Rows</th><th>Uploaded</th><th>Status</th><th></th></tr></thead><tbody>
   ${rows.map(u => `<tr><td class="num">${u.id}</td>${opts.by ? `<td>${esc(u.by)}</td>` : ''}<td>${esc(u.type)}</td><td>${esc(u.site)}</td><td class="num" style="font-size:.8rem">${esc(u.file)}</td><td class="r num">${u.rows}</td><td>${fmtDT(u.at)}</td><td>${stagePill(u)}</td>
-  <td><button class="btn sm" data-view-upload="${u.id}">View</button>${opts.act && mine(u) ? ` <button class="btn sm good" data-approve="U:${u.id}">${me().role === 'hr' ? 'Accept' : 'Verify'}</button> <button class="btn sm" data-reject="U:${u.id}">Return</button>` : ''}</td></tr>`).join('')}
+  <td><button class="btn sm" data-view-upload="${u.id}">View</button>${opts.act && (opts.reportAct ? reportMine(u) : mine(u)) ? ` <button class="btn sm good" data-approve="U:${u.id}">${me().role === 'pm' ? 'Final approve' : 'Approve'}</button> <button class="btn sm" data-reject="U:${u.id}">Return</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
 
@@ -629,6 +630,7 @@ function vApprovals() {
     <div class="card"><div class="card-h"><h3>All leave decided</h3></div>${leaveTable(d.leaves.filter(l => l.stage === 'done' || l.stage === 'rejected').slice(0, 30), false)}</div>`;
   return `<div class="grid g3">${stat('overtime', q.ot.length ? 'w' : 'g', `Overtime entries to ${verb}`, q.ot.length, q.ot.length ? fmtN(q.ot.reduce((a, x) => a + x.hours, 0)) + ' hrs' : '')}${stat('upload', q.up.length ? 'w' : 'g', `Overtime sheets to ${verb}`, q.up.length, '')}${stat('leave', q.lv.length ? 'w' : 'g', 'Leave requests', q.lv.length, '')}</div>
   <div class="route-note">Only overtime needs verification: ${r === 'depthead' ? `you verify overtime for <b>${esc(me().dept)}</b> staff` : r === 'pm' ? 'you verify after the Department Head' : 'you accept after the Department Head and Project Manager verify'}. All other Excel reports are saved without approval.</div>
+  <div class="card"><div class="card-h"><h3>${ic('upload')}Excel reports waiting for your approval</h3><span class="sub">${r === 'depthead' ? 'Your department · your assigned sites' : 'All departments · your single assigned site'}</span></div>${uploadsTable(q.reports, { by: 1, act: 1, reportAct: 1 })}</div>
   <div class="card"><div class="card-h"><h3>${ic('overtime')}Overtime waiting for you</h3></div>${otTable(q.ot, true)}</div>
   ${q.up.length ? `<div class="card"><div class="card-h"><h3>${ic('upload')}Overtime sheets waiting for you</h3></div>${uploadsTable(q.up, { by: 1, act: 1 })}</div>` : ''}
   ${r === 'depthead' || q.lv.length || isHO(me()) ? `<div class="card"><div class="card-h"><h3>${ic('leave')}${r === 'depthead' ? `Leave requests from ${esc(me().dept)} supervisors` : 'Leave requests from Site HR'}</h3></div>${leaveTable(q.lv, true)}</div>` : ''}
@@ -885,7 +887,7 @@ function vEmployees() {
   if (!EMP) { setTimeout(loadEmployees, 0); return `<div class="loading">Loading employees…</div>`; }
   const e = EMP_EDIT, canAll = me().role === 'ceo' || isHO(me());
   const level = x => x.role === 'hr' ? (x.sites.length >= SITES.length ? 'hohr' : 'sitehr') : x.role;
-  const roleOpts = [['supervisor', 'Supervisor'], ['depthead', 'Department Head (HOD)'], ['pm', 'Project Manager'], ['sitehr', 'Site HR (one site only)'], ...(canAll ? [['hohr', 'Head Office HR (all sites)']] : []), ...(me().role === 'ceo' ? [['ceo', 'CEO']] : [])];
+  const roleOpts = [['supervisor', 'Supervisor'], ['depthead', 'Department Head (HOD)'], ['pm', 'Project Manager'], ['sitehr', 'HR (one site)'], ...(canAll ? [['hohr', 'HR (all sites)']] : []), ...(me().role === 'ceo' ? [['ceo', 'CEO']] : [])];
   const allowed = me().role === 'ceo' || isHO(me()) ? SITES.map((_, i) => i) : me().sites;
   const siteChecks = sel => `<div class="site-checks">${allowed.map(i => `<label><input type="checkbox" name="empSite" value="${i}" ${sel.includes(i) || (!e && allowed.length === 1) ? 'checked' : ''}>${esc(SITES[i])}</label>`).join('')}</div>`;
   return `<div class="card"><div class="card-h"><h3>${ic('employees')}${e ? 'Edit ' + esc(e.id) : 'Add an employee login'}</h3>${e ? '<button class="btn sm ghost" id="empCancel">Cancel edit</button>' : `<span class="sub">${me().role === 'ceo' || isHO(me()) ? 'The employee must set their own password at first sign-in' : 'You can create logins for ' + esc(me().site) + ' only'}</span>`}</div>
@@ -898,7 +900,7 @@ function vEmployees() {
       <div class="field"><label for="empReports">Reports to</label><input class="input" id="empReports" maxlength="120" placeholder="e.g. Anil Joshi, Head — Mining Operations" value="${e ? esc(e.reportsTo || '') : ''}"></div>
       <div class="field"><label for="empJoined">Joining date</label><input class="input" id="empJoined" type="date" value="${e ? esc(e.joined || '') : ''}"></div>
       ${e ? '<div></div>' : `<div class="field"><label for="empPw">Temporary password</label><input class="input" id="empPw" required minlength="8" maxlength="60" placeholder="At least 8 characters"></div>`}
-      <div class="field full"><label>Sites this person works on</label>${siteChecks(e ? e.sites : [])}</div>
+      <div class="field full"><label>Assigned site(s)</label>${siteChecks(e ? e.sites : [])}<small class="sub">Supervisor and Project Manager: exactly one site. Department Head: one or more sites in the selected department. HR: one site or all sites.</small></div>
       <p class="err full" id="empErr"></p>
       <div class="actions full"><button class="btn primary" type="submit">${e ? 'Save changes' : 'Create login'}</button></div>
     </form></div>
@@ -1044,9 +1046,9 @@ function bindView() {
   const c = $('#content');
   const on = (sel, fn) => c.querySelectorAll(sel).forEach(b => b.onclick = () => fn(b));
   on('[data-view-upload]', b => openUpload(b.dataset.viewUpload));
-  const act = (kind, id, ok) => doAct(() => api('POST', '/api/act', { kind, id, ok }), ok ? (kind === 'L' ? `${id} approved` : me().role === 'hr' ? `${id} accepted` : `${id} verified and sent to the next level`) : `${id} returned`);
+  const act = (kind, id, ok, note = '') => doAct(() => api('POST', '/api/act', { kind, id, ok, note }), ok ? (kind === 'L' ? `${id} approved` : kind === 'U' ? `${id} approved` : me().role === 'hr' ? `${id} accepted` : `${id} verified and sent to the next level`) : `${id} returned`);
   on('[data-approve]', b => { const [k, id] = b.dataset.approve.split(':'); b.disabled = true; act(k, id, true); });
-  on('[data-reject]', b => { const [k, id] = b.dataset.reject.split(':'); b.disabled = true; act(k, id, false); });
+  on('[data-reject]', b => { const [k, id] = b.dataset.reject.split(':'); const note = k === 'U' ? prompt('Reason for returning this report to the Supervisor:') : ''; if (k === 'U' && note === null) return; b.disabled = true; act(k, id, false, note || 'Please correct and resubmit.'); });
   on('[data-cat]', b => { S.ceoCat = b.dataset.cat; render(); });
   on('[data-pmline]', b => { S.pmLine = +b.dataset.pmline; render(); });
   on('[data-sheet]', b => { S.uplSheet = +b.dataset.sheet; render(); });
@@ -1189,7 +1191,8 @@ function bindView() {
     const lvl = $('#empRole').value;
     let sites = [...document.querySelectorAll('input[name="empSite"]:checked')].map(x => +x.value);
     if (lvl === 'hohr') sites = SITES.map((_, i) => i);
-    if (lvl === 'sitehr' && sites.length !== 1) { $('#empErr').textContent = 'Site HR must have exactly one site ticked. For all sites choose Head Office HR.'; return; }
+    if (['supervisor','pm','sitehr'].includes(lvl) && sites.length !== 1) { $('#empErr').textContent = `${lvl === 'pm' ? 'Project Manager' : lvl === 'supervisor' ? 'Supervisor' : 'Site HR'} must have exactly one site selected.`; return; }
+     if (lvl === 'depthead' && !$('#empDept').value) { $('#empErr').textContent = 'Select the Department Head department.'; return; }
     const body = { name: $('#empName').value, role: lvl === 'hohr' || lvl === 'sitehr' ? 'hr' : lvl, dept: $('#empDept').value, title: $('#empTitle').value, reportsTo: $('#empReports').value, joined: $('#empJoined').value, sites };
     try {
       if (EMP_EDIT) await api('POST', `/api/users/${encodeURIComponent(EMP_EDIT.id)}`, body);
