@@ -473,7 +473,7 @@ function vDailyEntry() {
       if (ri === 3 && ci === 1) parts.push('background:#FFFFFF;color:#C00000;font-weight:700;text-align:center;vertical-align:middle');
       if (ri === 4) parts.push('background:#DCE6F1;color:#24364B;font-weight:700');
       if (ci === 1 && ri >= 4) parts.push('font-weight:700;background:#D9EAF7;color:#24415B;text-align:center;vertical-align:middle');
-      if (ci === 4 && ri >= 5) parts.push('background:#FCE4D6;color:#263445');
+      if (ci === 4 && ri >= 5) parts.push('background:#FCE699;color:#263445');
       if (ri === 4 && ci === 1) parts.push('background:#D9EAF7;color:#24415B;font-weight:700;text-align:center');
       if (ci === 7 && ri >= 5) {
         const vv=cell.value, n=vv&&typeof vv==='object'?vv.value:vv, p=typeof n==='number'?Math.max(0,Math.min(1,n)):null;
