@@ -257,7 +257,21 @@ function render() {
       <main class="content" id="content">${viewHTML()}</main>
     </div>
   </div>`;
-  document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { if (!NAV[u.role].some(n => n[0] === b.dataset.nav)) return; S.view = b.dataset.nav; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => {
+    if (!NAV[u.role].some(n => n[0] === b.dataset.nav)) return;
+    const nextView = b.dataset.nav;
+    if (S.view === 'daily-entry' && nextView !== 'daily-entry') {
+      if (S.workbookLock?.token) api('POST', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}/lock/release`, { lockToken: S.workbookLock.token }).catch(() => {});
+      clearInterval(S.workbookLockTimer);
+      S.workbookData = null; S.workbookMonth = ''; S.workbookLock = null; S.workbookFinishedEditing = false;
+    }
+    if (nextView === 'daily-entry') {
+      clearInterval(S.workbookLockTimer);
+      S.workbookData = null; S.workbookMonth = ''; S.workbookLock = null; S.workbookFinishedEditing = false;
+      S.workbookMonths = []; S.workbookMonthsLoaded = false; S.workbookMonthsLoading = false;
+    }
+    S.view = nextView; render(); window.scrollTo(0, 0);
+  });
   $('#logout').onclick = logout;
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   bindView();
@@ -525,7 +539,17 @@ async function loadMonthlyWorkbook() {
     S.workbookTab = 0;
     render();
     startWorkbookLockPolling();
-  } catch(e) { const m=$('#workbookMessage'); if(m)m.textContent=e.message; else toast(e.message); }
+  } catch(e) {
+    if (e.message && /workbook not found|monthly workbook/i.test(e.message)) {
+      S.workbookData = null; S.workbookLock = null; S.workbookMonth = ''; S.workbookFinishedEditing = false;
+      clearInterval(S.workbookLockTimer);
+      try { S.workbookMonths = await api('GET','/api/monthly-templates'); S.workbookMonthsLoaded = true; } catch (_) {}
+      render();
+      toast('That monthly workbook is no longer available. Upload a workbook before opening Daily Production Entry.');
+      return;
+    }
+    const m=$('#workbookMessage'); if(m)m.textContent=e.message; else toast(e.message);
+  }
 }
 function startWorkbookLockPolling() {
   clearInterval(S.workbookLockTimer);
@@ -1228,8 +1252,14 @@ function bindView() {
   if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonthsLoaded && !S.workbookMonthsLoading) {
     S.workbookMonthsLoading = true;
     api('GET','/api/monthly-templates').then(rows => {
+      if (S.view !== 'daily-entry') return;
       S.workbookMonths = Array.isArray(rows) ? rows : [];
       S.workbookMonthsLoaded = true;
+      // A workbook is shown only after the server confirms that its month is uploaded.
+      if (!S.workbookMonths.some(x => x.report_month === S.workbookMonth)) {
+        S.workbookData = null; S.workbookMonth = ''; S.workbookLock = null;
+        clearInterval(S.workbookLockTimer);
+      }
       render();
     }).catch(e=>toast('Could not load uploaded production months: ' + e.message))
       .finally(() => { S.workbookMonthsLoading = false; });
