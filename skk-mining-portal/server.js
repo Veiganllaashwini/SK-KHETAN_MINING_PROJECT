@@ -575,13 +575,17 @@ app.post('/api/act', auth, allow('depthead', 'pm', 'hr', 'ceo'), (req, res) => {
     if (r.stage !== leaveKeyOf(u)) return bad(res, r.stage === 'ceo' ? 'Only the CEO approves leave of department heads.' : 'This leave request is not waiting for you.');
   } else if (r.stage !== key) return bad(res, 'This item is not waiting for you.');
   if (!inScope(u, r.site)) return bad(res, 'This item is from another site.', 403);
-  if (r.stage === 'dh' && r.dept !== u.dept) return bad(res, `Only the ${r.dept} Head can do this.`, 403);
+  if (kind === 'U' && u.role === 'depthead' && r.dept !== u.dept) return bad(res, `Only the ${r.dept} Head can do this.`, 403);
+  if (kind === 'U' && u.role === 'pm' && siteIds(u).length !== 1) return bad(res, 'Project Manager access must be assigned to exactly one site.', 403);
+  if (r.stage === 'dh' && kind !== 'U' && r.dept !== u.dept) return bad(res, `Only the ${r.dept} Head can do this.`, 403);
   const stamp = [u.name, ROLE_LABEL[u.role], nowISO()];
   if (kind === 'L') {
     db.prepare('UPDATE leaves SET stage = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(ok ? 'done' : 'rejected', u.name, nowISO(), r.id);
   } else {
-    const log = J(r.log, []); log.push(ok ? stamp : [...stamp, 'returned']);
-    db.prepare(`UPDATE ${table} SET stage = ?, log = ? WHERE id = ?`).run(ok ? NEXT_OT[key] : 'rejected', JSON.stringify(log), r.id);
+    const log = J(r.log, []); log.push(ok ? stamp : [...stamp, 'returned', str(req.body.note, 300)]);
+    const nextStage = kind === 'U' ? (ok ? (u.role === 'depthead' ? 'pm' : 'approved') : 'returned') : (ok ? NEXT_OT[key] : 'rejected');
+    const nextNote = kind === 'U' ? (ok ? '' : str(req.body.note, 300) || 'Please correct and resubmit.') : r.note;
+    db.prepare(`UPDATE ${table} SET stage = ?, note = ?, log = ? WHERE id = ?`).run(nextStage, nextNote, JSON.stringify(log), r.id);
   }
   res.json({ ok: true });
 });
@@ -647,6 +651,9 @@ app.post('/api/users', auth, allow('hr', 'ceo'), (req, res) => {
   if (!o.name) return bad(res, 'Enter the name.');
   if (!ROLES.includes(o.role) || (o.role === 'ceo' && req.user.role !== 'ceo')) return bad(res, 'Pick a valid role.');
   if (!o.sites.length) return bad(res, 'Pick at least one site.');
+  if (['supervisor','pm'].includes(o.role) && o.sites.length !== 1) return bad(res, `${o.role === 'pm' ? 'Project Managers' : 'Supervisors'} must be assigned to exactly one site.`);
+  if (o.role === 'hr' && o.sites.length !== 1 && o.sites.length !== sites().length) return bad(res, 'HR must be assigned to one site or all sites.');
+  if (o.role === 'depthead' && !o.dept) return bad(res, 'Choose a department for the Department Head.');
   if (outsideMySites(req.user, o.sites)) return bad(res, 'You can only create logins for your own site.', 403);
   if (pw.length < 8) return bad(res, 'Temporary password needs at least 8 characters.');
   db.prepare(`INSERT INTO users(emp_id,name,role,title,dept,site_ids,reports_to,joined,pass_hash,must_change,active,created_at) VALUES(?,?,?,?,?,?,?,?,?,1,1,?)`)
