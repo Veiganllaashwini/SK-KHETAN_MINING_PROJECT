@@ -527,12 +527,12 @@ app.post('/api/uploads', auth, allow('supervisor'), upload.single('file'), async
 });
 app.get('/api/uploads/:id', auth, (req, res) => {
   const r = db.prepare('SELECT * FROM uploads WHERE id = ?').get(req.params.id);
-  if (!r || !inScope(req.user, r.site)) return bad(res, 'Upload not found.', 404);
+  if (!r || !inScope(req.user, r.site) || (req.user.role === 'depthead' && r.dept !== req.user.dept && r.by_id !== req.user.emp_id)) return bad(res, 'Upload not found.', 404);
   res.json({ ...rowUpload(r), preview: J(r.preview, null) });
 });
 app.get('/api/uploads/:id/file', auth, (req, res) => {
   const r = db.prepare('SELECT * FROM uploads WHERE id = ?').get(req.params.id);
-  if (!r || !inScope(req.user, r.site) || !r.stored_name) return bad(res, 'File not found.', 404);
+  if (!r || !inScope(req.user, r.site) || (req.user.role === 'depthead' && r.dept !== req.user.dept && r.by_id !== req.user.emp_id) || !r.stored_name) return bad(res, 'File not found.', 404);
   const p = path.join(UPLOAD_DIR, path.basename(r.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'File not found on the server.', 404);
   res.download(p, r.file_name);
