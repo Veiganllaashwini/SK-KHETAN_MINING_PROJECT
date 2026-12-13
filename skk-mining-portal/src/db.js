@@ -36,7 +36,11 @@ CREATE TABLE IF NOT EXISTS monthly_templates (
 );
 CREATE TABLE IF NOT EXISTS monthly_workbook_locks (
   report_month TEXT PRIMARY KEY, emp_id TEXT NOT NULL, by_name TEXT NOT NULL,
-  lock_token TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  lock_token TEXT NOT NULL UNIQUE, session_token TEXT, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS monthly_upload_locks (
+  id INTEGER PRIMARY KEY CHECK(id = 1), emp_id TEXT NOT NULL, by_name TEXT NOT NULL,
+  lock_token TEXT NOT NULL UNIQUE, session_token TEXT, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS daily_production_entries (
   id TEXT PRIMARY KEY, report_month TEXT NOT NULL, report_date TEXT NOT NULL,
@@ -60,6 +64,9 @@ CREATE TABLE IF NOT EXISTS challenges (
 CREATE INDEX IF NOT EXISTS idx_up_site ON uploads(site);
 CREATE INDEX IF NOT EXISTS idx_ot_stage ON overtime(stage);
 `);
+
+const workbookLockColumns = db.prepare('PRAGMA table_info(monthly_workbook_locks)').all().map(c => c.name);
+if (!workbookLockColumns.includes('session_token')) db.exec('ALTER TABLE monthly_workbook_locks ADD COLUMN session_token TEXT');
 
 function nextId(prefix) {
   const row = db.prepare('SELECT value FROM counters WHERE name = ?').get(prefix);
