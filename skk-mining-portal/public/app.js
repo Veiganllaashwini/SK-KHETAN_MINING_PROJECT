@@ -449,13 +449,8 @@ function vDailyEntry() {
   const cellCss = (cell, ri, ci) => {
     const st = cell.style || {}, parts = [], fill = st.fill || '';
     if (fill) parts.push('background:'+fill);
-    // Excel files often use white font on pale yellow/green fills. Normalize contrast.
-    const hex = fill.match(/#([0-9a-f]{6})/i);
-    if (hex) {
-      const n = parseInt(hex[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
-      const luminance = (0.2126*r + 0.7152*g + 0.0722*b) / 255;
-      parts.push('color:'+(luminance > 0.58 ? '#263445' : '#FFFFFF'));
-    } else parts.push('color:#263445');
+    // Keep uploaded Excel fills; use readable dark text on the pale source colors.
+    parts.push('color:'+(sheet.name==='Sheet1' ? '#263445' : (st.fontColor || '#263445')));
     if (st.bold) parts.push('font-weight:700');
     if (st.italic) parts.push('font-style:italic');
     if (st.fontSize) parts.push('font-size:'+Math.min(18,st.fontSize)+'px');
@@ -464,16 +459,16 @@ function vDailyEntry() {
     if (st.wrap) parts.push('white-space:normal');
     if (sheet.name === 'September') {
       // Calm, high-contrast analysis palette: pale blue headers, white body, dark text.
-      if (ri === 3) parts.push('background:#E8EFF7;color:#24364B;font-weight:700');
-      if (ci === 4) parts.push('background:#F3F6FA;color:#263445');
-      if (ci === 7) parts.push('background:#EAF2F8;color:#263445');
-      if (ci === 1 && cell.value) parts.push('font-weight:700;background:#EAF1F7;color:#24364B');
-      if (typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#E8EDF3;color:#24364B');
+      if (ri === 3 && ci === 1) parts.push('background:#FFFFFF;color:#C00000;font-weight:700;text-align:center;vertical-align:middle');
+      if (ri === 4) parts.push('background:#DCE6F1;color:#24364B;font-weight:700');
+      if (ci === 1 && ri >= 4) parts.push('font-weight:700;background:#D9EAF7;color:#24415B;text-align:center;vertical-align:middle');
+      if (ci === 4 && ri >= 5) parts.push('background:#FCE4D6;color:#263445');
+      if (typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
       if (typeof cell.value === 'string' && /Monthly\\s*Target/i.test(cell.value)) parts.push('font-weight:700;color:#24364B');
       if (typeof cell.value === 'string' && /\\b\\d{1,2}(st|nd|rd|th)\\b.*20\\d{2}/i.test(cell.value)) parts.push('font-weight:700;background:#E8EFF7;color:#24364B');
     }
-    if (sheet.name === 'Sheet1' && ri === 1 && ci >= 3) parts.push('font-weight:700;background:#E8EFF7;color:#24364B');
-    if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#E8EDF3;color:#24364B');
+    if (sheet.name === 'Sheet1' && ci >= 3 && typeof cell.value === 'string' && /^2026-09-\\d{2}$/.test(cell.value)) parts.push('font-weight:700;background:#A8D08D;color:#263445');
+    if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
     return parts.join(';');
   };
   return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">Sheet1 is editable; ${esc(data.monthName)} analysis is read-only</span></div>
@@ -481,7 +476,7 @@ function vDailyEntry() {
     <div class="route-note">${sheet.name==='Sheet1'?'Columns A, B and C stay fixed while you scroll across the daily columns. Edit the cells directly; formula and date cells are locked.':'The September analysis is linked to Sheet1. B1, B2, C1 and C2 are retained as the analysis day-count inputs. This sheet is read-only.'}</div>
     <div class="workbook-scroll" style="max-height:70vh;margin-top:12px"><table class="workbook-table"><tbody>
     ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.rowHeights?.[ri] || 22}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
-      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, value=formula?(v.value??''):v, editable=sheet.name==='Sheet1'&&cell.editable;
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' && sheet.name==='September' && ci!==7 ? String(Math.round(raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
       const width=sheet.widths?.[ci] || 110, sticky=sheet.name==='Sheet1'&&ci<3;
       const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
       const style=`width:${width}px;min-width:${width}px;max-width:${width}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
