@@ -599,7 +599,13 @@ async function refreshWorkbookLock() {
       render();
     } else S.workbookLock = next;
   } catch(e) {
-    if (e.message && /editing access expired|released/i.test(e.message)) {
+    if (e.message && /monthly workbook not found|workbook file is missing/i.test(e.message)) {
+      clearInterval(S.workbookLockTimer);
+      S.workbookData = null; S.workbookMonth = ''; S.workbookLock = null; S.workbookFinishedEditing = false;
+      try { S.workbookMonths = await api('GET','/api/monthly-templates'); S.workbookMonthsLoaded = true; } catch (_) { S.workbookMonths = []; }
+      render();
+      toast('The workbook is no longer available. The page has been returned to the upload selection.');
+    } else if (e.message && /editing access expired|released/i.test(e.message)) {
       S.workbookLock = { locked: false, canEdit: false, owner: null };
       S.workbookFinishedEditing = false;
       try { S.workbookData = await api('GET', url); render(); } catch (_) {}
