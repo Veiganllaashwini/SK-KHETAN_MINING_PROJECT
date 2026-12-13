@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS monthly_templates (
   stored_name TEXT NOT NULL, at TEXT NOT NULL, sheet_count INTEGER NOT NULL,
   date_header_rows INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS monthly_workbook_locks (
+  report_month TEXT PRIMARY KEY, emp_id TEXT NOT NULL, by_name TEXT NOT NULL,
+  lock_token TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS daily_production_entries (
   id TEXT PRIMARY KEY, report_month TEXT NOT NULL, report_date TEXT NOT NULL,
   values_json TEXT NOT NULL, by_id TEXT NOT NULL, by_name TEXT NOT NULL,
