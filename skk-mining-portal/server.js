@@ -270,8 +270,7 @@ function recalculateProductionWorkbook(wb) {
   for (let row = 1; row <= summary.rowCount; row++) {
     const cell = summary.getCell(row, 7), v = cell.value;
     if (v && typeof v === 'object' && v.formula && /Sheet1!\$?AI\$?\d+/i.test(v.formula)) {
-      cell.value = { formula: v.formula.replace(/Sheet1!\$?AI(\$?\d+)/i, 'Sheet1!AH$1'), result: 0 };
-      cell.value = { formula: v.formula.replace(/Sheet1!\$?AI(\$?\d+)/i, 'Sheet1!AH$1').replace(/AH\$1/i, 'AH$1'), result: 0 };
+      cell.value = { formula: v.formula.replace('AI', 'AH'), result: 0 };
     }
   }
 
