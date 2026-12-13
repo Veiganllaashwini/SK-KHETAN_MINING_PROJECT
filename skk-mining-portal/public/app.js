@@ -486,10 +486,10 @@ function vDailyEntry() {
     <div class="chips" style="margin-bottom:12px">${data.sheets.map((x,i)=>`<button class="chip ${i===(S.workbookTab||0)?'on':''}" data-workbook-tab="${i}">${esc(x.name)} ${i===1?'(Read only)':''}</button>`).join('')}</div>
     <div class="route-note">${sheet.name==='Sheet1'?'Columns A, B and C stay fixed while you scroll across the daily columns. Edit the cells directly; formula and date cells are locked.':'The September analysis is linked to Sheet1. B1, B2, C1 and C2 are retained as the analysis day-count inputs. This sheet is read-only.'}</div>
     <div class="workbook-scroll" style="max-height:70vh;margin-top:12px"><table class="workbook-table"><tbody>
-    ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.rowHeights?.[ri] || 22}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
+    ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.name==='September' && row.every(x=>x.value===''||x.value==null) ? 9 : (sheet.rowHeights?.[ri] || 22)}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
       if (mergeCovered.has(ri+','+ci)) return '';
       const merge=mergeStarts.get(ri+','+ci);
-      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' && sheet.name==='September' && ci!==7 ? String(Math.round(raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' && sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
       const width=sheet.widths?.[ci] || 110, span=merge?.colSpan||1, rowspan=merge?.rowSpan||1, totalWidth=Array.from({length:span},(_,n)=>sheet.widths?.[ci+n]||110).reduce((x,y)=>x+y,0), sticky=sheet.name==='Sheet1'&&ci<3;
       const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
       const style=`width:${totalWidth}px;min-width:${totalWidth}px;max-width:${totalWidth}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
