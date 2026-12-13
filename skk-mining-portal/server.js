@@ -82,7 +82,7 @@ function auth(req, res, next) {
   if (!s || s.expires_at < new Date().toISOString()) return bad(res, 'Your session has ended. Please sign in again.', 401);
   const u = db.prepare('SELECT * FROM users WHERE emp_id = ? AND active = 1').get(s.emp_id);
   if (!u) return bad(res, 'This account is not active.', 401);
-  req.user = u; req.token = tok; next();
+  req.user = u; req.user._sessionToken = tok; req.token = tok; next();
 }
 const allow = (...roles) => (req, res, next) => roles.includes(req.user.role) ? next() : bad(res, 'Your role cannot do this.', 403);
 
@@ -206,13 +206,52 @@ async function validateMonthlyTemplate(filePath, month) {
     return `Incorrect Excel uploaded. The ${monthName} summary sheet headings do not match the SKK template.`;
   return { monthName, dateHeaderRows, sheetCount: wb.worksheets.length };
 }
+const MONTHLY_UPLOAD_LOCK_MS = 2 * 60 * 1000;
+function currentMonthlyUploadLock() {
+  const now = new Date().toISOString();
+  db.prepare('DELETE FROM monthly_upload_locks WHERE id=1 AND expires_at<=?').run(now);
+  return db.prepare('SELECT * FROM monthly_upload_locks WHERE id=1').get() || null;
+}
+app.get('/api/monthly-templates/upload-lock', auth, allow('supervisor'), (req,res) => {
+  const row=currentMonthlyUploadLock();
+  res.json(row ? {locked:true,owner:row.by_name,sameUserOtherDevice:row.emp_id===req.user.emp_id && row.session_token!==req.token} : {locked:false,owner:null,sameUserOtherDevice:false});
+});
+app.post('/api/monthly-templates/upload-lock/acquire', auth, allow('supervisor'), (req,res) => {
+  const now=new Date(), nowIso=now.toISOString(), expires=new Date(now.getTime()+MONTHLY_UPLOAD_LOCK_MS).toISOString();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const row=db.prepare('SELECT * FROM monthly_upload_locks WHERE id=1').get();
+    if(row && row.expires_at>nowIso) {
+      db.exec('COMMIT');
+      return res.json({acquired:false,locked:true,owner:row.by_name,sameUserOtherDevice:row.emp_id===req.user.emp_id && row.session_token!==req.token});
+    }
+    db.prepare('DELETE FROM monthly_upload_locks WHERE id=1').run();
+    const token=crypto.randomBytes(32).toString('hex');
+    db.prepare('INSERT INTO monthly_upload_locks(id,emp_id,by_name,lock_token,session_token,expires_at,updated_at) VALUES(1,?,?,?,?,?,?)')
+      .run(req.user.emp_id,req.user.name,token,req.token,expires,nowIso);
+    db.exec('COMMIT'); res.json({acquired:true,token,owner:req.user.name,expiresAt:expires});
+  } catch(e) { try{db.exec('ROLLBACK');}catch(_){} console.error('Monthly upload lock failed:',e); return bad(res,'Could not reserve the monthly workbook upload.',500); }
+});
+app.post('/api/monthly-templates/upload-lock/release', auth, allow('supervisor'), (req,res) => {
+  const token=str(req.body && req.body.lockToken,100);
+  const result=db.prepare('DELETE FROM monthly_upload_locks WHERE id=1 AND emp_id=? AND session_token=? AND lock_token=?').run(req.user.emp_id,req.token,token);
+  res.json({ok:true,released:!!result.changes});
+});
 app.get('/api/monthly-templates', auth, allow('supervisor'), (req, res) => {
   res.json(db.prepare('SELECT report_month, month_name, file_name, at, by_name FROM monthly_templates ORDER BY report_month DESC').all());
 });
 app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.single('file'), async (req, res) => {
   const f = req.file;
   if (!f) return bad(res, 'Choose the SKK monthly production workbook in .xlsx format (up to 10 MB).');
-  const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
+  const uploadToken=str(req.body && req.body.uploadLockToken,100);
+  const owned=db.prepare('SELECT 1 FROM monthly_upload_locks WHERE id=1 AND emp_id=? AND session_token=? AND lock_token=? AND expires_at>?')
+    .get(req.user.emp_id,req.token,uploadToken,new Date().toISOString());
+  const drop=msg => {
+    fs.unlink(f.path,()=>{});
+    if(uploadToken) db.prepare('DELETE FROM monthly_upload_locks WHERE id=1 AND emp_id=? AND session_token=? AND lock_token=?').run(req.user.emp_id,req.token,uploadToken);
+    return bad(res,msg);
+  };
+  if(!owned) return drop('Another supervisor or another device is uploading a monthly workbook. Please wait and try again.');
   let month = str(req.body.month, 7);
   if (!month) { try { month = await inferReportMonth(f.path); } catch (e) { return drop('Could not detect the reporting month from Sheet1 date headers.'); } }
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return drop('Choose a valid reporting month.');
@@ -227,6 +266,7 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
     db.prepare('INSERT INTO monthly_templates(id,report_month,month_name,by_id,by_name,file_name,stored_name,at,sheet_count,date_header_rows) VALUES(?,?,?,?,?,?,?,?,?,?)')
       .run(id, month, validation.monthName, req.user.emp_id, req.user.name, path.basename(f.originalname).slice(0, 150), path.basename(f.path), nowISO(), validation.sheetCount, validation.dateHeaderRows);
   } catch (e) { return drop('A template for this month already exists. Refresh and check monthly uploads.'); }
+  db.prepare('DELETE FROM monthly_upload_locks WHERE id=1 AND emp_id=? AND session_token=? AND lock_token=?').run(req.user.emp_id,req.token,uploadToken);
   res.json({ ok: true, id, month, monthName: validation.monthName, dateHeaderRows: validation.dateHeaderRows });
 });
 
@@ -355,10 +395,12 @@ const WORKBOOK_LOCK_MS = 60 * 1000;
 function activeWorkbookLock(month) {
   const now = new Date().toISOString();
   db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND expires_at <= ?').run(month, now);
-  return db.prepare('SELECT emp_id, by_name, expires_at, lock_token FROM monthly_workbook_locks WHERE report_month = ?').get(month) || null;
+  return db.prepare('SELECT emp_id, by_name, expires_at, lock_token, session_token FROM monthly_workbook_locks WHERE report_month = ?').get(month) || null;
 }
 function workbookLockView(row, user) {
-  return row ? { locked: true, owner: row.by_name, expiresAt: row.expires_at, isMine: row.emp_id === user.emp_id } : { locked: false, owner: null, expiresAt: null, isMine: false };
+  return row ? { locked:true, owner:row.by_name, expiresAt:row.expires_at, isMine:row.emp_id===user.emp_id,
+    sameUserOtherDevice:row.emp_id===user.emp_id && row.session_token!==user._sessionToken } :
+    { locked:false, owner:null, expiresAt:null, isMine:false, sameUserOtherDevice:false };
 }
 app.get('/api/monthly-workbook/:month/lock', auth, allow('supervisor'), (req, res) => {
   const month = str(req.params.month, 7);
@@ -374,7 +416,7 @@ app.post('/api/monthly-workbook/:month/lock/acquire', auth, allow('supervisor'),
   try {
     let row = db.prepare('SELECT emp_id, by_name, expires_at, lock_token FROM monthly_workbook_locks WHERE report_month = ?').get(month);
     if (row && row.expires_at > nowIso) {
-      if (row.emp_id === req.user.emp_id && supplied && supplied === row.lock_token) {
+      if (row.emp_id === req.user.emp_id && row.session_token === req.token && supplied && supplied === row.lock_token) {
         db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND lock_token = ?').run(expires, nowIso, month, supplied);
         row = { ...row, expires_at: expires };
         db.exec('COMMIT');
@@ -385,10 +427,10 @@ app.post('/api/monthly-workbook/:month/lock/acquire', auth, allow('supervisor'),
     }
     db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ?').run(month);
     const token = crypto.randomBytes(32).toString('hex');
-    db.prepare('INSERT INTO monthly_workbook_locks(report_month, emp_id, by_name, lock_token, expires_at, updated_at) VALUES(?,?,?,?,?,?)')
-      .run(month, req.user.emp_id, req.user.name, token, expires, nowIso);
+    db.prepare('INSERT INTO monthly_workbook_locks(report_month, emp_id, by_name, lock_token, session_token, expires_at, updated_at) VALUES(?,?,?,?,?,?,?)')
+      .run(month, req.user.emp_id, req.user.name, token, req.token, expires, nowIso);
     db.exec('COMMIT');
-    return res.json({ acquired: true, token, ...workbookLockView({ emp_id: req.user.emp_id, by_name: req.user.name, expires_at: expires }, req.user) });
+    return res.json({ acquired: true, token, ...workbookLockView({ emp_id: req.user.emp_id, by_name: req.user.name, session_token: req.token, expires_at: expires }, req.user) });
   } catch (e) {
     try { db.exec('ROLLBACK'); } catch (_) {}
     console.error('Workbook lock acquire failed:', e);
@@ -399,16 +441,16 @@ app.post('/api/monthly-workbook/:month/lock/heartbeat', auth, allow('supervisor'
   const month = str(req.params.month, 7), token = str(req.body && req.body.lockToken, 100);
   if (!token) return bad(res, 'Editing lock token is required.', 423);
   const now = new Date(), nowIso = now.toISOString(), expires = new Date(now.getTime() + WORKBOOK_LOCK_MS).toISOString();
-  const result = db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND emp_id = ? AND lock_token = ? AND expires_at > ?')
-    .run(expires, nowIso, month, req.user.emp_id, token, nowIso);
+  const result = db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND emp_id = ? AND session_token = ? AND lock_token = ? AND expires_at > ?')
+    .run(expires, nowIso, month, req.user.emp_id, req.token, token, nowIso);
   if (!result.changes) return bad(res, 'Your editing access expired or was released. Reload the workbook to continue.', 423);
   res.json({ ok: true, expiresAt: expires });
 });
 app.post('/api/monthly-workbook/:month/lock/release', auth, allow('supervisor'), (req, res) => {
   const month = str(req.params.month, 7), token = str(req.body && req.body.lockToken, 100);
   if (!token) return bad(res, 'Editing lock token is required.', 423);
-  const result = db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND lock_token = ?')
-    .run(month, req.user.emp_id, token);
+  const result = db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND session_token = ? AND lock_token = ?')
+    .run(month, req.user.emp_id, req.token, token);
   res.json({ ok: true, released: !!result.changes });
 });
 app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, res) => {
@@ -417,7 +459,7 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, r
   const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
   try {
-    const updatedAt = fs.statSync(p).mtimeMs;
+    const updatedAt = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
     const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
     recalculateProductionWorkbook(wb);
     const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
@@ -449,7 +491,7 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
       else return bad(res, 'Cell values must be text, numbers, or blank (maximum 500 characters).');
     }
     recalculateProductionWorkbook(wb);
-    const stillOwner = db.prepare('SELECT 1 FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND lock_token = ? AND expires_at > ?').get(month, req.user.emp_id, lockToken, new Date().toISOString());
+    const stillOwner = db.prepare('SELECT 1 FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND session_token = ? AND lock_token = ? AND expires_at > ?').get(month, req.user.emp_id, req.token, lockToken, new Date().toISOString());
     if (!stillOwner) return bad(res, 'Your editing access expired before the changes could be saved. Reload the workbook.', 423);
     await wb.xlsx.writeFile(p);
     db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND lock_token = ?').run(month, req.user.emp_id, lockToken);
