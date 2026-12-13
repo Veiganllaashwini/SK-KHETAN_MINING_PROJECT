@@ -540,6 +540,15 @@ async function refreshWorkbookLock() {
       S.workbookLockLastBeat = Date.now();
     }
     let status = await api('GET', url + '/lock');
+    // Viewers poll the workbook revision as well as the lock. This refreshes their
+    // visible cells as soon as another supervisor saves, without a manual reload.
+    if (!S.workbookLock?.token) {
+      const latestWorkbook = await api('GET', url);
+      if (latestWorkbook.updatedAt !== S.workbookData.updatedAt) {
+        S.workbookData = latestWorkbook;
+        render();
+      }
+    }
     if (S.workbookLock?.token && !status.isMine) {
       S.workbookLock = { ...status, canEdit: false };
       S.workbookLock.token = null;
