@@ -444,6 +444,14 @@ function vDailyEntry() {
     <div class="sub" id="workbookMessage" style="margin-top:10px">${(S.workbookMonths||[]).length?'Select an uploaded monthly workbook.':'Upload a monthly production workbook first from Upload Excel.'}</div></div>`;
   const sheet = data.sheets[S.workbookTab || 0];
   const colLetter = n => { let s=''; while(n){let r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s; };
+  const colIndex = letters => [...letters].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)-1;
+  const mergeStarts = new Map(), mergeCovered = new Set();
+  (sheet.merges || []).forEach(range => {
+    const m=range.match(/^([A-Z]+)(\\d+):([A-Z]+)(\\d+)$/); if(!m) return;
+    const c1=colIndex(m[1]), r1=Number(m[2])-1, c2=colIndex(m[3]), r2=Number(m[4])-1;
+    mergeStarts.set(r1+','+c1,{colSpan:c2-c1+1,rowSpan:r2-r1+1});
+    for(let r=r1;r<=r2;r++) for(let c=c1;c<=c2;c++) if(r!==r1||c!==c1) mergeCovered.add(r+','+c);
+  });
   const rowNumWidth = 42;
   const stickyLeft = [rowNumWidth, rowNumWidth + (sheet.widths?.[0] || 220), rowNumWidth + (sheet.widths?.[0] || 220) + (sheet.widths?.[1] || 110)];
   const cellCss = (cell, ri, ci) => {
@@ -457,6 +465,9 @@ function vDailyEntry() {
     if (st.horizontal) parts.push('text-align:'+st.horizontal);
     if (st.vertical) parts.push('vertical-align:'+st.vertical);
     if (st.wrap) parts.push('white-space:normal');
+    if (st.border) for (const side of ['top','right','bottom','left']) {
+      const edge=st.border[side]; if(edge) { const widths={hair:1,thin:1,dotted:1,dashed:1,medium:2,thick:3,double:3}; const style=edge.style==='dotted'?'dotted':edge.style==='dashed'?'dashed':'solid'; parts.push('border-'+side+':'+(widths[edge.style]||1)+'px '+style+' '+(edge.color||'#AAB7C4')); }
+    }
     if (sheet.name === 'September') {
       // Calm, high-contrast analysis palette: pale blue headers, white body, dark text.
       if (ri === 3 && ci === 1) parts.push('background:#FFFFFF;color:#C00000;font-weight:700;text-align:center;vertical-align:middle');
@@ -476,12 +487,14 @@ function vDailyEntry() {
     <div class="route-note">${sheet.name==='Sheet1'?'Columns A, B and C stay fixed while you scroll across the daily columns. Edit the cells directly; formula and date cells are locked.':'The September analysis is linked to Sheet1. B1, B2, C1 and C2 are retained as the analysis day-count inputs. This sheet is read-only.'}</div>
     <div class="workbook-scroll" style="max-height:70vh;margin-top:12px"><table class="workbook-table"><tbody>
     ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.rowHeights?.[ri] || 22}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
+      if (mergeCovered.has(ri+','+ci)) return '';
+      const merge=mergeStarts.get(ri+','+ci);
       const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' && sheet.name==='September' && ci!==7 ? String(Math.round(raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
-      const width=sheet.widths?.[ci] || 110, sticky=sheet.name==='Sheet1'&&ci<3;
+      const width=sheet.widths?.[ci] || 110, span=merge?.colSpan||1, rowspan=merge?.rowSpan||1, totalWidth=Array.from({length:span},(_,n)=>sheet.widths?.[ci+n]||110).reduce((x,y)=>x+y,0), sticky=sheet.name==='Sheet1'&&ci<3;
       const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
-      const style=`width:${width}px;min-width:${width}px;max-width:${width}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
+      const style=`width:${totalWidth}px;min-width:${totalWidth}px;max-width:${totalWidth}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
       const inputStyle=`width:100%;height:100%;box-sizing:border-box;border:0;padding:6px 8px;background:transparent;color:inherit;font:inherit;text-align:inherit;white-space:inherit;`;
-      return `<td class="workbook-cell ${sticky?'workbook-sticky':''} ${sheet.name==='September'&&ci===4?'summary-target':''} ${sheet.name==='September'&&ci===7?'summary-achieved':''}" style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="${inputStyle}"></td>`;
+      return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="${inputStyle}"></td>`;
     }).join('')}</tr>`).join('')}
     </tbody></table></div>
     <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'?'<button class="btn primary" id="workbookSave">Save changes</button>':''}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
