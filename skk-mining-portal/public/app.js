@@ -151,7 +151,7 @@ function genSite(name, i) {
 }
 
 /* ---------- local UI state ---------- */
-const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false, dailyData: null, dailyMonth: '', dailyDate: '' };
+const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false, dailyData: null, dailyMonth: '', dailyDate: '', workbookLock: null, workbookLockTimer: null, workbookLockLastBeat: 0, workbookFinishedEditing: false };
 const me = () => USERS[S.uid];
 const load = () => ST;
 
@@ -438,7 +438,7 @@ function vLeaveRegister() {
 
 /* ---------- MONTHLY WORKBOOK SPREADSHEET ---------- */
 function vDailyEntry() {
-  const data = S.workbookData, month = S.workbookMonth || '';
+  const data = S.workbookData, month = S.workbookMonth || '', lock = S.workbookLock || { locked: false, canEdit: false };
   if (!data) return `<div class="card"><div class="card-h"><h3>Monthly Production Workbook</h3><span class="sub">Edit the original Sheet1 grid</span></div>
     <div class="field"><label for="workbookMonth">Uploaded workbook</label><select class="input" id="workbookMonth"><option value="">Choose a month</option>${(S.workbookMonths || []).map(x => `<option value="${esc(x.report_month)}" ${x.report_month===month?'selected':''}>${esc(x.month_name)} ${esc(x.report_month.slice(0,4))}</option>`).join('')}</select></div>
     <div class="actions" style="margin-top:12px"><button class="btn primary" id="workbookLoad" ${(S.workbookMonths||[]).length?'':'disabled'}>Open workbook</button></div>
@@ -489,14 +489,20 @@ function vDailyEntry() {
     if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
     return parts.join(';');
   };
-  return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">Sheet1 is editable; ${esc(data.monthName)} analysis is read-only</span></div>
+  const lockMessage = lock.canEdit
+    ? '<div class="route-note" style="border-left:4px solid #23834A">You have editing access. Other supervisors can view this workbook but cannot edit while you are working.</div>'
+    : lock.locked
+      ? '<div class="route-note" style="border-left:4px solid #D97706">Currently being edited by <b>'+esc(lock.owner || 'another supervisor')+'</b>. You can view the workbook, but editing is temporarily disabled.</div>'
+      : '<div class="route-note">This workbook is currently available as read-only. Select “Start editing” to take the editing lock.</div>';
+  return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">One shared workbook for all sites · one editor at a time</span></div>
+    ${lockMessage}
     <div class="chips" style="margin-bottom:12px">${data.sheets.map((x,i)=>`<button class="chip ${i===(S.workbookTab||0)?'on':''}" data-workbook-tab="${i}">${esc(x.name)} ${i===1?'(Read only)':''}</button>`).join('')}</div>
-    <div class="route-note">${sheet.name==='Sheet1'?'Columns A, B and C stay fixed while you scroll across the daily columns. Edit the cells directly; formula and date cells are locked.':'The September analysis is linked to Sheet1. B1, B2, C1 and C2 are retained as the analysis day-count inputs. This sheet is read-only.'}</div>
+    <div class="route-note">${sheet.name==='Sheet1'?'Columns A, B and C stay fixed while you scroll across the daily columns. Formula and date cells are locked.':'The monthly analysis is linked to Sheet1 and is read-only.'}</div>
     <div class="workbook-scroll" style="max-height:70vh;margin-top:12px"><table class="workbook-table"><tbody>
     ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.name==='September' && row.every(x=>x.value===''||x.value==null) ? 9 : (sheet.rowHeights?.[ri] || 22)}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
       if (mergeCovered.has(ri+','+ci)) return '';
       const merge=mergeStarts.get(ri+','+ci);
-      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable&&!!lock.canEdit;
       const width=sheet.widths?.[ci] || 110, span=merge?.colSpan||1, rowspan=merge?.rowSpan||1, totalWidth=Array.from({length:span},(_,n)=>sheet.widths?.[ci+n]||110).reduce((x,y)=>x+y,0), sticky=sheet.name==='Sheet1'&&ci<3;
       const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
       const style=`width:${totalWidth}px;min-width:${totalWidth}px;max-width:${totalWidth}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
@@ -504,15 +510,94 @@ function vDailyEntry() {
       return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="${inputStyle}"></td>`;
     }).join('')}</tr>`).join('')}
     </tbody></table></div>
-    <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'?'<button class="btn primary" id="workbookSave">Save changes</button>':''}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
+    <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'&&lock.canEdit?'<button class="btn primary" id="workbookSave">Save changes &amp; release editing</button><button class="btn" id="workbookFinish">Finish editing</button>':(sheet.name==='Sheet1'&&!S.workbookFinishedEditing&&!lock.locked?'<button class="btn primary" id="workbookEdit">Start editing</button>':'')}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
     <div class="sub" id="workbookMessage" style="margin-top:10px" aria-live="polite"></div></div>`;
 }
 async function loadMonthlyWorkbook() {
   const month = $('#workbookMonth')?.value || S.workbookMonth;
   if (!month) return;
   S.workbookMonth = month;
-  try { S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(month)}`); S.workbookTab = 0; render(); }
-  catch(e) { const m=$('#workbookMessage'); if(m)m.textContent=e.message; else toast(e.message); }
+  S.workbookFinishedEditing = false;
+  try {
+    const lock = await api('POST', `/api/monthly-workbook/${encodeURIComponent(month)}/lock/acquire`, {});
+    S.workbookLock = lock.acquired ? { locked: true, owner: lock.owner, expiresAt: lock.expiresAt, isMine: true, canEdit: true, token: lock.token } : { locked: !!lock.locked, owner: lock.owner, expiresAt: lock.expiresAt, isMine: false, canEdit: false };
+    S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(month)}`);
+    S.workbookTab = 0;
+    render();
+    startWorkbookLockPolling();
+  } catch(e) { const m=$('#workbookMessage'); if(m)m.textContent=e.message; else toast(e.message); }
+}
+function startWorkbookLockPolling() {
+  clearInterval(S.workbookLockTimer);
+  S.workbookLockTimer = setInterval(refreshWorkbookLock, 5000);
+}
+async function refreshWorkbookLock() {
+  if (S.view !== 'daily-entry' || !S.workbookData || !S.workbookMonth) return;
+  const month = S.workbookMonth, url = `/api/monthly-workbook/${encodeURIComponent(month)}`;
+  try {
+    if (S.workbookLock?.token && Date.now() - S.workbookLockLastBeat > 15000) {
+      await api('POST', url + '/lock/heartbeat', { lockToken: S.workbookLock.token });
+      S.workbookLockLastBeat = Date.now();
+    }
+    let status = await api('GET', url + '/lock');
+    if (S.workbookLock?.token && !status.isMine) {
+      S.workbookLock = { ...status, canEdit: false };
+      S.workbookLock.token = null;
+      S.workbookFinishedEditing = true;
+      S.workbookData = await api('GET', url);
+      render();
+      return;
+    }
+    if (!S.workbookLock?.token && !S.workbookFinishedEditing && !status.locked) {
+      const acquired = await api('POST', url + '/lock/acquire', {});
+      if (acquired.acquired) {
+        S.workbookLock = { locked: true, owner: acquired.owner, expiresAt: acquired.expiresAt, isMine: true, canEdit: true, token: acquired.token };
+        S.workbookLockLastBeat = Date.now();
+        S.workbookData = await api('GET', url);
+        render();
+        return;
+      }
+      status = acquired;
+    }
+    const previous = S.workbookLock || {};
+    const next = { ...status, canEdit: !!S.workbookLock?.token && !!status.isMine, token: S.workbookLock?.token || null };
+    if (previous.owner !== next.owner || previous.locked !== next.locked || previous.canEdit !== next.canEdit) {
+      S.workbookLock = next;
+      render();
+    } else S.workbookLock = next;
+  } catch(e) {
+    if (e.message && /editing access expired|released/i.test(e.message)) {
+      S.workbookLock = { locked: false, canEdit: false, owner: null };
+      S.workbookFinishedEditing = false;
+      try { S.workbookData = await api('GET', url); render(); } catch (_) {}
+    }
+  }
+}
+async function acquireWorkbookEditing() {
+  if (!S.workbookMonth) return;
+  S.workbookFinishedEditing = false;
+  const url = `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}`;
+  try {
+    const result = await api('POST', url + '/lock/acquire', {});
+    S.workbookLock = result.acquired
+      ? { locked: true, owner: result.owner, expiresAt: result.expiresAt, isMine: true, canEdit: true, token: result.token }
+      : { locked: !!result.locked, owner: result.owner, expiresAt: result.expiresAt, isMine: false, canEdit: false };
+    if (result.acquired) { S.workbookLockLastBeat = Date.now(); S.workbookData = await api('GET', url); }
+    render();
+  } catch(e) { toast(e.message); }
+}
+async function releaseWorkbookEditing(confirmDiscard = false) {
+  if (!S.workbookLock?.token) return;
+  if (confirmDiscard && !confirm('Finish editing and release the lock? Any unsaved cell changes will be discarded.')) return;
+  const token = S.workbookLock.token, url = `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}`;
+  try {
+    await api('POST', url + '/lock/release', { lockToken: token });
+    S.workbookLock = { locked: false, canEdit: false, owner: null };
+    S.workbookFinishedEditing = true;
+    S.workbookData = await api('GET', url);
+    render();
+    const m=$('#workbookMessage'); if(m)m.textContent='Editing access released. Another supervisor can now edit the shared workbook.';
+  } catch(e) { toast(e.message); }
 }
 /* ---------- UPLOAD ---------- */
 function vUpload() {
@@ -1092,8 +1177,10 @@ function bindView() {
 
   // Monthly workbook spreadsheet editing
   const workbookLoad = $('#workbookLoad'); if (workbookLoad) workbookLoad.onclick = loadMonthlyWorkbook;
-  const workbookBack = $('#workbookBack'); if (workbookBack) workbookBack.onclick = () => { S.workbookData = null; render(); };
+  const workbookBack = $('#workbookBack'); if (workbookBack) workbookBack.onclick = async () => { if (S.workbookLock?.token) await releaseWorkbookEditing(true); S.workbookData = null; S.workbookLock = null; S.workbookFinishedEditing = false; clearInterval(S.workbookLockTimer); render(); };
   on('[data-workbook-tab]', b => { S.workbookTab = +b.dataset.workbookTab; render(); });
+  const workbookEdit = $('#workbookEdit'); if (workbookEdit) workbookEdit.onclick = acquireWorkbookEditing;
+  const workbookFinish = $('#workbookFinish'); if (workbookFinish) workbookFinish.onclick = () => releaseWorkbookEditing(true);
   const workbookSave = $('#workbookSave');
   if (workbookSave) workbookSave.onclick = async () => {
     const edits = [...document.querySelectorAll('[data-workbook-cell]')].filter(input => input.value !== input.dataset.original).map(input => {
@@ -1104,8 +1191,9 @@ function bindView() {
     workbookSave.disabled = true; workbookSave.textContent = 'Saving…';
     const message = $('#workbookMessage');
     try {
-      const result = await api('POST', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}/cells`, { edits });
+      const result = await api('POST', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}/cells`, { edits, lockToken: S.workbookLock?.token });
       if (message) message.textContent = result.message;
+      S.workbookLock = { locked: false, canEdit: false, owner: null }; S.workbookFinishedEditing = true;
       S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}`);
       render();
       const m=$('#workbookMessage'); if(m)m.textContent=result.message;
