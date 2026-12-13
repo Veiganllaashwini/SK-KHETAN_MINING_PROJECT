@@ -351,6 +351,66 @@ function workbookGrid(ws, editable) {
     rowHeights: rows.map((_, i) => ws.getRow(i + 1).height || 22),
     merges: ws.model && ws.model.merges || [] };
 }
+const WORKBOOK_LOCK_MS = 60 * 1000;
+function activeWorkbookLock(month) {
+  const now = new Date().toISOString();
+  db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND expires_at <= ?').run(month, now);
+  return db.prepare('SELECT emp_id, by_name, expires_at, lock_token FROM monthly_workbook_locks WHERE report_month = ?').get(month) || null;
+}
+function workbookLockView(row, user) {
+  return row ? { locked: true, owner: row.by_name, expiresAt: row.expires_at, isMine: row.emp_id === user.emp_id } : { locked: false, owner: null, expiresAt: null, isMine: false };
+}
+app.get('/api/monthly-workbook/:month/lock', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7);
+  if (!dailyTemplate(month)) return bad(res, 'Monthly workbook not found.', 404);
+  res.json(workbookLockView(activeWorkbookLock(month), req.user));
+});
+app.post('/api/monthly-workbook/:month/lock/acquire', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7);
+  if (!dailyTemplate(month)) return bad(res, 'Monthly workbook not found.', 404);
+  const now = new Date(), nowIso = now.toISOString(), expires = new Date(now.getTime() + WORKBOOK_LOCK_MS).toISOString();
+  const supplied = str(req.body && req.body.lockToken, 100);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    let row = db.prepare('SELECT emp_id, by_name, expires_at, lock_token FROM monthly_workbook_locks WHERE report_month = ?').get(month);
+    if (row && row.expires_at > nowIso) {
+      if (row.emp_id === req.user.emp_id && supplied && supplied === row.lock_token) {
+        db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND lock_token = ?').run(expires, nowIso, month, supplied);
+        row = { ...row, expires_at: expires };
+        db.exec('COMMIT');
+        return res.json({ acquired: true, token: supplied, ...workbookLockView(row, req.user) });
+      }
+      db.exec('COMMIT');
+      return res.json({ acquired: false, ...workbookLockView(row, req.user) });
+    }
+    db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ?').run(month);
+    const token = crypto.randomBytes(32).toString('hex');
+    db.prepare('INSERT INTO monthly_workbook_locks(report_month, emp_id, by_name, lock_token, expires_at, updated_at) VALUES(?,?,?,?,?,?)')
+      .run(month, req.user.emp_id, req.user.name, token, expires, nowIso);
+    db.exec('COMMIT');
+    return res.json({ acquired: true, token, ...workbookLockView({ emp_id: req.user.emp_id, by_name: req.user.name, expires_at: expires }, req.user) });
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch (_) {}
+    console.error('Workbook lock acquire failed:', e);
+    return bad(res, 'Could not acquire workbook editing access.', 500);
+  }
+});
+app.post('/api/monthly-workbook/:month/lock/heartbeat', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7), token = str(req.body && req.body.lockToken, 100);
+  if (!token) return bad(res, 'Editing lock token is required.', 423);
+  const now = new Date(), nowIso = now.toISOString(), expires = new Date(now.getTime() + WORKBOOK_LOCK_MS).toISOString();
+  const result = db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND emp_id = ? AND lock_token = ? AND expires_at > ?')
+    .run(expires, nowIso, month, req.user.emp_id, token, nowIso);
+  if (!result.changes) return bad(res, 'Your editing access expired or was released. Reload the workbook to continue.', 423);
+  res.json({ ok: true, expiresAt: expires });
+});
+app.post('/api/monthly-workbook/:month/lock/release', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7), token = str(req.body && req.body.lockToken, 100);
+  if (!token) return bad(res, 'Editing lock token is required.', 423);
+  const result = db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND lock_token = ?')
+    .run(month, req.user.emp_id, token);
+  res.json({ ok: true, released: !!result.changes });
+});
 app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, res) => {
   const month = str(req.params.month, 7), template = dailyTemplate(month);
   if (!template) return bad(res, 'Monthly workbook not found.', 404);
@@ -359,7 +419,6 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, r
   try {
     const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
     recalculateProductionWorkbook(wb);
-    await wb.xlsx.writeFile(p);
     const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
     if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
     res.json({ month, monthName: template.month_name, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
@@ -368,6 +427,9 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, r
 app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async (req, res) => {
   const month = str(req.params.month, 7), template = dailyTemplate(month), edits = req.body && req.body.edits;
   if (!template) return bad(res, 'Monthly workbook not found.', 404);
+  const lockToken = str(req.body && req.body.lockToken, 100), nowIso = new Date().toISOString();
+  const lock = db.prepare('SELECT emp_id, lock_token, expires_at FROM monthly_workbook_locks WHERE report_month = ?').get(month);
+  if (!lockToken || !lock || lock.emp_id !== req.user.emp_id || lock.lock_token !== lockToken || lock.expires_at <= nowIso) return bad(res, 'This workbook is currently locked by another supervisor or your editing access expired. Reload to view the latest version.', 423);
   if (!Array.isArray(edits) || !edits.length || edits.length > 500) return bad(res, 'Submit between 1 and 500 cell changes.');
   const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
@@ -386,8 +448,11 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
       else return bad(res, 'Cell values must be text, numbers, or blank (maximum 500 characters).');
     }
     recalculateProductionWorkbook(wb);
+    const stillOwner = db.prepare('SELECT 1 FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND lock_token = ? AND expires_at > ?').get(month, req.user.emp_id, lockToken, new Date().toISOString());
+    if (!stillOwner) return bad(res, 'Your editing access expired before the changes could be saved. Reload the workbook.', 423);
     await wb.xlsx.writeFile(p);
-    res.json({ ok: true, updated: edits.length, message: 'Sheet1 changes saved. Total, Balance and monthly analysis calculations have been refreshed.' });
+    db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND lock_token = ?').run(month, req.user.emp_id, lockToken);
+    res.json({ ok: true, updated: edits.length, lockReleased: true, message: 'Changes saved. The latest workbook is now available for the next supervisor to edit.' });
   } catch (e) { console.error('Workbook cell update failed:', e); return bad(res, 'Could not save workbook changes.'); }
 });
 
