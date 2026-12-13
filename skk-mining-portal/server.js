@@ -250,6 +250,77 @@ function excelColor(color) {
   if (color.rgb) return '#' + color.rgb.slice(-6);
   return null;
 }
+
+function recalculateProductionWorkbook(wb) {
+  const main = wb.getWorksheet('Sheet1');
+  const summary = wb.worksheets.find(ws => ws !== main && ws.name !== 'Sheet2');
+  if (!main || !summary) throw new Error('Sheet1 or monthly analysis sheet is missing.');
+
+  // The daily columns are D:AG (30 days); AH is Total and AI is Balance.
+  for (let row = 1; row <= main.rowCount; row++) {
+    const total = main.getCell(row, 34), balance = main.getCell(row, 35);
+    if (typeof total.value === 'object' && total.value && total.value.formula) {
+      total.value = { formula: `SUM(D${row}:AG${row})`, result: 0 };
+    }
+    if (typeof balance.value === 'object' && balance.value && balance.value.formula) {
+      balance.value = { formula: `B${row}-AH${row}`, result: 0 };
+    }
+  }
+  // Achieved Target must link to Sheet1 Total (AH), never Balance (AI).
+  for (let row = 1; row <= summary.rowCount; row++) {
+    const cell = summary.getCell(row, 7), v = cell.value;
+    if (v && typeof v === 'object' && v.formula && /Sheet1!\$?AI\$?\d+/i.test(v.formula)) {
+      cell.value = { formula: v.formula.replace(/Sheet1!\$?AI(\$?\d+)/i, 'Sheet1!AH$1'), result: 0 };
+      cell.value = { formula: v.formula.replace(/Sheet1!\$?AI(\$?\d+)/i, 'Sheet1!AH$1').replace(/AH\$1/i, 'AH$1'), result: 0 };
+    }
+  }
+
+  const active = new Set();
+  const evaluateCell = (ws, address) => {
+    const key = ws.name + '!' + address;
+    if (active.has(key)) return null;
+    const cell = ws.getCell(address), v = cell.value;
+    if (typeof v === 'number') return v;
+    if (v == null || v === '') return 0;
+    if (!(v && typeof v === 'object' && v.formula)) return typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : 0;
+    active.add(key);
+    const formula = String(v.formula).replace(/^=/, '').trim();
+    let result = null;
+    const sum = formula.match(/^SUM\(([A-Z]+\d+):([A-Z]+\d+)\)$/i);
+    if (sum) {
+      const parse = a => { const m=a.match(/^([A-Z]+)(\d+)$/i); let c=0; for(const ch of m[1].toUpperCase()) c=c*26+ch.charCodeAt(0)-64; return {c,r:+m[2]}; };
+      const a=parse(sum[1]), b=parse(sum[2]); let total=0;
+      for(let rr=a.r;rr<=b.r;rr++) for(let cc=a.c;cc<=b.c;cc++){ const x=evaluateCell(ws, ws.getCell(rr,cc).address); if(typeof x==='number') total+=x; }
+      result=total;
+    } else {
+      const iferr = formula.match(/^IFERROR\((.*),\s*["']([^"']*)["']\)$/i);
+      const expr = iferr ? iferr[1] : formula;
+      try {
+        const tokens = expr.match(/(?:Sheet1!)?\$?[A-Z]{1,3}\$?\d+|\d+(?:\.\d+)?|[()+*/-]/gi);
+        if (!tokens || tokens.join('').toUpperCase() !== expr.replace(/\s+/g,'').toUpperCase().replace(/^\+/,'+')) throw new Error('Unsupported formula');
+        let pos=0;
+        const primary=()=>{ const t=tokens[pos++]; if(t==='('){const n=add();if(tokens[pos++]!==')')throw new Error('Parenthesis');return n;} if(t==='+'||t==='-'){const n=primary();return t==='-'?-n:n;} if(!t)throw new Error('Missing value'); if(/^\d/.test(t))return Number(t);
+          const parts=t.split('!'), ref=parts.length===2?parts[1]:t, target=parts.length===2?wb.getWorksheet(parts[0]):ws;
+          if(!target)throw new Error('Unknown sheet'); return evaluateCell(target,ref.replace(/\$/g,'')) ?? 0; };
+        const mul=()=>{let n=primary();while(tokens[pos]==='*'||tokens[pos]==='/'){const op=tokens[pos++],b=primary();n=op==='*'?n*b:(b===0?NaN:n/b);}return n;};
+        const add=()=>{let n=mul();while(tokens[pos]==='+'||tokens[pos]==='-'){const op=tokens[pos++],b=mul();n=op==='+'?n+b:n-b;}return n;};
+        const n=add(); if(pos!==tokens.length)throw new Error('Trailing formula'); result=Number.isFinite(n)?n:null;
+      } catch { result=null; }
+      if(result===null && iferr) result=iferr[2];
+    }
+    active.delete(key);
+    if(result===null || result===undefined) return null;
+    cell.value = { formula: v.formula, result };
+    return result;
+  };
+  for (const ws of [main, summary]) {
+    ws.eachRow({ includeEmpty: false }, row => row.eachCell({ includeEmpty: false }, cell => {
+      if (cell.value && typeof cell.value === 'object' && cell.value.formula) evaluateCell(ws, cell.address);
+    }));
+  }
+  wb.calcProperties = { ...(wb.calcProperties || {}), calcMode: 'auto', fullCalcOnLoad: true, forceFullCalc: true };
+}
+
 function workbookGrid(ws, editable) {
   const rows = [];
   for (let r = 1; r <= ws.rowCount; r++) {
@@ -288,6 +359,8 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, r
   if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
   try {
     const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
+    recalculateProductionWorkbook(wb);
+    await wb.xlsx.writeFile(p);
     const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
     if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
     res.json({ month, monthName: template.month_name, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
@@ -313,7 +386,7 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
       else if (typeof edit.value === 'string' && edit.value.length <= 500) cell.value = edit.value;
       else return bad(res, 'Cell values must be text, numbers, or blank (maximum 500 characters).');
     }
-    wb.calcProperties = { ...(wb.calcProperties || {}), calcMode: 'auto', fullCalcOnLoad: true, forceFullCalc: true };
+    recalculateProductionWorkbook(wb);
     await wb.xlsx.writeFile(p);
     res.json({ ok: true, updated: edits.length, message: 'Sheet1 changes saved. Excel will recalculate the linked analysis formulas when the workbook is opened.' });
   } catch (e) { console.error('Workbook cell update failed:', e); return bad(res, 'Could not save workbook changes.'); }
@@ -384,7 +457,7 @@ app.post('/api/daily-production', auth, allow('supervisor'), async (req, res) =>
     });
     if (!dateCol) return bad(res, 'Could not locate the daily date column in the uploaded workbook.');
     for (const field of DAILY_FIELDS) ws.getRow(field.row).getCell(dateCol).value = values[field.row];
-    wb.calcProperties = { ...(wb.calcProperties || {}), fullCalcOnLoad: true, forceFullCalc: true };
+    recalculateProductionWorkbook(wb);
     await wb.xlsx.writeFile(workbookPath);
     const existing = db.prepare('SELECT id, created_at FROM daily_production_entries WHERE report_month = ? AND report_date = ?').get(month, date);
     const at = nowISO(), id = existing ? existing.id : nextId('DP');
