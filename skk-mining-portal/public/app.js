@@ -1295,7 +1295,7 @@ function bindView() {
     S.monthlyUploadPollTimer=setInterval(()=>{if(S.view==='upload')checkMonthlyUploadLock();},5000);
     monthlySubmit.onclick=async()=>{
       const file=fileInput.files[0];message.textContent='';
-      if(!file||!/\\.xlsx$/i.test(file.name)){message.textContent='Choose an .xlsx workbook.';return;}
+      if(!file||!/\.xlsx$/i.test(file.name)){message.textContent='Choose an .xlsx workbook.';return;}
       if(file.size>10*1024*1024){message.textContent='File is over 10 MB.';return;}
       monthlySubmit.disabled=true;monthlySubmit.textContent='Reserving upload…';let lockToken=null;
       try{
