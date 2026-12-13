@@ -467,7 +467,7 @@ function vDailyEntry() {
     if (st.vertical) parts.push('vertical-align:'+st.vertical);
     if (st.wrap) parts.push('white-space:normal');
     if (st.border) for (const side of ['top','right','bottom','left']) {
-      const edge=st.border[side]; if(edge) { const widths={hair:1,thin:1,dotted:1,dashed:1,medium:2,thick:3,double:3}; const style=edge.style==='dotted'?'dotted':edge.style==='dashed'?'dashed':'solid'; parts.push('border-'+side+':'+(widths[edge.style]||1)+'px '+style+' '+(edge.color||'#AAB7C4')); }
+      const edge=st.border[side]; if(edge) { const widths={hair:1,thin:1,dotted:1,dashed:1,medium:1.25,thick:1.5,double:1.5}; const style=edge.style==='dotted'?'dotted':edge.style==='dashed'?'dashed':'solid'; parts.push('border-'+side+':'+(widths[edge.style]||1)+'px '+style+' '+(edge.color||'#AAB7C4')); }
     }
     if (sheet.name === 'September') {
       // Calm, high-contrast analysis palette: pale blue headers, white body, dark text.
