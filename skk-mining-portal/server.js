@@ -417,11 +417,12 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, r
   const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
   try {
+    const updatedAt = fs.statSync(p).mtimeMs;
     const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
     recalculateProductionWorkbook(wb);
     const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
     if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
-    res.json({ month, monthName: template.month_name, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
+    res.json({ month, monthName: template.month_name, updatedAt, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
   } catch (e) { console.error('Workbook read failed:', e); return bad(res, 'Could not open this monthly workbook.'); }
 });
 app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async (req, res) => {
