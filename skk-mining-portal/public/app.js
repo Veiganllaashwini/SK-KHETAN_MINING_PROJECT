@@ -54,16 +54,16 @@ async function doAct(fn, okMsg, after) {
 
 /* ---------- navigation ---------- */
 const NAV = {
-  supervisor: [['dashboard', 'Dashboard'], ['records', 'Site Records'], ['upload', 'Upload Excel'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
-  depthead: [['dashboard', 'Dashboard'], ['approvals', 'Verify Overtime & Leave'], ['records', 'Site Records'], ['team', 'My Supervisors'], ['upload', 'Upload Excel'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
-  pm: [['dashboard', 'Project Dashboard'], ['challenges', 'Challenges'], ['approvals', 'Verify Overtime'], ['records', 'Site Records'], ['upload', 'Upload Excel'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
-  hr: [['dashboard', 'Manpower Dashboard'], ['approvals', 'Accept Overtime'], ['attendance', 'Site Attendance'], ['records', 'Site Records'], ['leaves', 'Leave Register'], ['employees', 'Employees & Logins'], ['upload', 'Upload Excel'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
+  supervisor: [['dashboard', 'Dashboard'], ['records', 'Site Records'], ['daily-entry', 'Daily Production Entry'], ['upload', 'Upload Excel'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
+  depthead: [['dashboard', 'Dashboard'], ['approvals', 'Verify Overtime & Leave'], ['records', 'Site Records'], ['team', 'My Supervisors'], ['overtime', 'Overtime'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
+  pm: [['dashboard', 'Project Dashboard'], ['challenges', 'Challenges'], ['approvals', 'Verify Overtime'], ['records', 'Site Records'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
+  hr: [['dashboard', 'Manpower Dashboard'], ['approvals', 'Accept Overtime'], ['attendance', 'Site Attendance'], ['records', 'Site Records'], ['leaves', 'Leave Register'], ['employees', 'Employees & Logins'], ['tasks', 'My Responsibilities'], ['leave', 'Apply Leave'], ['profile', 'My Profile']],
   ceo: [['dashboard', 'Control Tower'], ['challenges', 'Challenges & Responsibilities'], ['scorecard', 'Site Scorecard'], ['records', 'Site Records'], ['sites', 'All Production Lines'], ['feed', 'Data Uploads'], ['approvals', 'Leave Approvals'], ['employees', 'Employees & Logins'], ['profile', 'My Profile']]
 };
 const ICON = {
   dashboard: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', profile: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
   leave: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2', leaves: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h8M8 17h5',
-  overtime: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
+  overtime: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4', 'daily-entry': 'M4 4h16v16H4zM8 8h8M8 12h8M8 16h4',
   feed: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', approvals: 'M9 12l2 2 4-4M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
   team: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M17 3.5a4 4 0 0 1 0 7.5M22 21a7 7 0 0 0-4-6.3',
   employees: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M19 8v6M16 11h6',
@@ -151,7 +151,7 @@ function genSite(name, i) {
 }
 
 /* ---------- local UI state ---------- */
-const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false };
+const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false, dailyData: null, dailyMonth: '', dailyDate: '' };
 const me = () => USERS[S.uid];
 const load = () => ST;
 
@@ -263,7 +263,8 @@ function render() {
 }
 function viewHTML() {
   const r = me().role, v = S.view;
-  const map = { profile: vProfile, upload: vUpload, overtime: vOvertime, leave: vLeave, approvals: vApprovals, team: vTeam, sites: vSites, feed: vFeed,
+  if ((v === 'upload' || v === 'daily-entry') && r !== 'supervisor') S.view = 'dashboard';
+  const map = { profile: vProfile, 'daily-entry': vDailyEntry, upload: vUpload, overtime: vOvertime, leave: vLeave, approvals: vApprovals, team: vTeam, sites: vSites, feed: vFeed,
     records: vRecords, tasks: vTasks, challenges: r === 'ceo' ? vCEOChallenges : vPMChallenges, scorecard: vScorecard, attendance: vHRAttendance, leaves: vLeaveRegister, employees: vEmployees };
   if (map[v]) return map[v]();
   return { supervisor: vSupDash, depthead: vDHDash, pm: vPMDash, hr: vHRDash, ceo: vCEODash }[r]();
@@ -433,13 +434,92 @@ function vLeaveRegister() {
   <div class="card"><div class="card-h"><h3>${ic('leaves')}Leave register — ${isHO(me()) ? 'all sites' : esc(me().site)}</h3><span class="sub">Approved by each person's reporting manager</span></div>${leaveTable(d.leaves, false)}</div>`;
 }
 
+
+/* ---------- MONTHLY WORKBOOK SPREADSHEET ---------- */
+function vDailyEntry() {
+  const data = S.workbookData, month = S.workbookMonth || '';
+  if (!data) return `<div class="card"><div class="card-h"><h3>Monthly Production Workbook</h3><span class="sub">Edit the original Sheet1 grid</span></div>
+    <div class="field"><label for="workbookMonth">Uploaded workbook</label><select class="input" id="workbookMonth"><option value="">Choose a month</option>${(S.workbookMonths || []).map(x => `<option value="${esc(x.report_month)}" ${x.report_month===month?'selected':''}>${esc(x.month_name)} ${esc(x.report_month.slice(0,4))}</option>`).join('')}</select></div>
+    <div class="actions" style="margin-top:12px"><button class="btn primary" id="workbookLoad" ${(S.workbookMonths||[]).length?'':'disabled'}>Open workbook</button></div>
+    <div class="sub" id="workbookMessage" style="margin-top:10px">${(S.workbookMonths||[]).length?'Select an uploaded monthly workbook.':'Upload a monthly production workbook first from Upload Excel.'}</div></div>`;
+  const sheet = data.sheets[S.workbookTab || 0];
+  const colLetter = n => { let s=''; while(n){let r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s; };
+  const colIndex = letters => [...letters].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)-1;
+  const mergeStarts = new Map(), mergeCovered = new Set();
+  (sheet.merges || []).forEach(range => {
+    const m=range.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/); if(!m) return;
+    const c1=colIndex(m[1]), r1=Number(m[2])-1, c2=colIndex(m[3]), r2=Number(m[4])-1;
+    mergeStarts.set(r1+','+c1,{colSpan:c2-c1+1,rowSpan:r2-r1+1});
+    for(let r=r1;r<=r2;r++) for(let c=c1;c<=c2;c++) if(r!==r1||c!==c1) mergeCovered.add(r+','+c);
+  });
+  const rowNumWidth = 42;
+  const stickyLeft = [rowNumWidth, rowNumWidth + (sheet.widths?.[0] || 220), rowNumWidth + (sheet.widths?.[0] || 220) + (sheet.widths?.[1] || 110)];
+  const cellCss = (cell, ri, ci) => {
+    const st = cell.style || {}, parts = [], fill = st.fill || '';
+    if (fill) parts.push('background:'+fill);
+    // Keep original Sheet1 fills and choose contrasting text for dark versus pale cells.
+    const fh=fill.match(/#([0-9a-f]{6})/i); let sheet1Text='#263445'; if(fh){const n=parseInt(fh[1],16),r=n>>16,g=(n>>8)&255,b=n&255,lum=(0.2126*r+0.7152*g+0.0722*b)/255; sheet1Text=lum<0.48?'#FFFFFF':'#263445';}
+    parts.push('color:'+(sheet.name==='Sheet1' ? sheet1Text : (st.fontColor || '#263445')));
+    if (st.bold) parts.push('font-weight:700');
+    if (st.italic) parts.push('font-style:italic');
+    if (st.fontSize) parts.push('font-size:'+Math.min(18,st.fontSize)+'px');
+    if (st.horizontal) parts.push('text-align:'+st.horizontal);
+    if (st.vertical) parts.push('vertical-align:'+st.vertical);
+    if (st.wrap) parts.push('white-space:normal');
+    if (st.border) for (const side of ['top','right','bottom','left']) {
+      const edge=st.border[side]; if(edge) { const widths={hair:1,thin:1,dotted:1,dashed:1,medium:1.25,thick:1.5,double:1.5}; const style=edge.style==='dotted'?'dotted':edge.style==='dashed'?'dashed':'solid'; parts.push('border-'+side+':'+(widths[edge.style]||1)+'px '+style+' '+(edge.color||'#AAB7C4')); }
+    }
+    if (sheet.name === 'September') {
+      // Calm, high-contrast analysis palette: pale blue headers, white body, dark text.
+      if (ri === 3 && ci === 1) parts.push('background:#FFFFFF;color:#C00000;font-weight:700;text-align:center;vertical-align:middle');
+      if (ri === 4) parts.push('background:#DCE6F1;color:#24364B;font-weight:700');
+      if (ci === 1 && ri >= 4) parts.push('font-weight:700;background:#D9EAF7;color:#24415B;text-align:center;vertical-align:middle');
+      if (ci === 4 && ri >= 5) parts.push('background:#FCE699;color:#263445');
+      if (ri === 4 && ci === 1) parts.push('background:#D9EAF7;color:#24415B;font-weight:700;text-align:center');
+      if (ci === 7 && ri >= 5) {
+        const vv=cell.value, n=vv&&typeof vv==='object'?vv.value:vv, p=typeof n==='number'?Math.max(0,Math.min(1,n)):null;
+        if(p!==null){ const bg=p<0.2?'#B91C1C':p<0.4?'#F4B4B4':p<0.6?'#FFFFFF':p<0.8?'#B7E1C1':'#23834A'; const fg=p<0.2||p>=0.8?'#FFFFFF':p<0.4?'#7F1D1D':p>=0.6?'#14532D':'#263445'; parts.push('background:'+bg+';color:'+fg+';font-weight:600'); }
+      }
+      if (typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
+      if (typeof cell.value === 'string' && /Monthly\s*Target/i.test(cell.value)) parts.push('font-weight:700;color:#24364B');
+      if (typeof cell.value === 'string' && /\b\d{1,2}(st|nd|rd|th)\b.*20\d{2}/i.test(cell.value)) parts.push('font-weight:700;background:#E8EFF7;color:#24364B');
+    }
+    if (sheet.name === 'Sheet1' && ci >= 3 && typeof cell.value === 'string' && /^2026-09-\d{2}$/.test(cell.value)) parts.push('font-weight:700;background:#A8D08D;color:#263445');
+    if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
+    return parts.join(';');
+  };
+  return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">Sheet1 is editable; ${esc(data.monthName)} analysis is read-only</span></div>
+    <div class="chips" style="margin-bottom:12px">${data.sheets.map((x,i)=>`<button class="chip ${i===(S.workbookTab||0)?'on':''}" data-workbook-tab="${i}">${esc(x.name)} ${i===1?'(Read only)':''}</button>`).join('')}</div>
+    <div class="route-note">${sheet.name==='Sheet1'?'Columns A, B and C stay fixed while you scroll across the daily columns. Edit the cells directly; formula and date cells are locked.':'The September analysis is linked to Sheet1. B1, B2, C1 and C2 are retained as the analysis day-count inputs. This sheet is read-only.'}</div>
+    <div class="workbook-scroll" style="max-height:70vh;margin-top:12px"><table class="workbook-table"><tbody>
+    ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.name==='September' && row.every(x=>x.value===''||x.value==null) ? 9 : (sheet.rowHeights?.[ri] || 22)}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
+      if (mergeCovered.has(ri+','+ci)) return '';
+      const merge=mergeStarts.get(ri+','+ci);
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
+      const width=sheet.widths?.[ci] || 110, span=merge?.colSpan||1, rowspan=merge?.rowSpan||1, totalWidth=Array.from({length:span},(_,n)=>sheet.widths?.[ci+n]||110).reduce((x,y)=>x+y,0), sticky=sheet.name==='Sheet1'&&ci<3;
+      const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
+      const style=`width:${totalWidth}px;min-width:${totalWidth}px;max-width:${totalWidth}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
+      const inputStyle=`width:100%;height:100%;box-sizing:border-box;border:0;padding:6px 8px;background:transparent;color:inherit;font:inherit;text-align:inherit;white-space:inherit;`;
+      return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="${inputStyle}"></td>`;
+    }).join('')}</tr>`).join('')}
+    </tbody></table></div>
+    <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'?'<button class="btn primary" id="workbookSave">Save changes</button>':''}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
+    <div class="sub" id="workbookMessage" style="margin-top:10px" aria-live="polite"></div></div>`;
+}
+async function loadMonthlyWorkbook() {
+  const month = $('#workbookMonth')?.value || S.workbookMonth;
+  if (!month) return;
+  S.workbookMonth = month;
+  try { S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(month)}`); S.workbookTab = 0; render(); }
+  catch(e) { const m=$('#workbookMessage'); if(m)m.textContent=e.message; else toast(e.message); }
+}
 /* ---------- UPLOAD ---------- */
 function vUpload() {
   const u = me(), U = S.upl, type = (U && U.type) || S.uplType || REPORT_TYPES[0];
   const monthlySection = u.role === 'supervisor' ? `<div class="card">
     <div class="card-h"><h3>${ic('upload')}Monthly Production Workbook</h3><span class="sub">Upload once at the beginning of each reporting month</span></div>
     <div class="form-grid">
-      <div class="field"><label for="monthlyMonth">Reporting month</label><input class="input" id="monthlyMonth" type="month" required></div>
+      
       <div class="field"><label for="monthlyFile">SKK Daily Production Report (.xlsx)</label><input class="input" id="monthlyFile" type="file" accept=".xlsx" required></div>
     </div>
     <div class="route-note">The server checks sheet order, summary headings and every daily date header before saving. Only one workbook is allowed per month.</div>
@@ -985,27 +1065,80 @@ function bindView() {
   on('[data-ch-start]', b => { const id = b.dataset.chStart; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'start' }), 'Marked as started'); });
   on('[data-ch-done]', b => { const id = b.dataset.chDone; doAct(() => api('POST', `/api/challenges/${id}/update`, { action: 'done', text: ($('#upd-' + id) || {}).value || '' }), `Marked done. ${ceoName()} can see it.`); });
 
+
+  // Monthly workbook spreadsheet editing
+  const workbookLoad = $('#workbookLoad'); if (workbookLoad) workbookLoad.onclick = loadMonthlyWorkbook;
+  const workbookBack = $('#workbookBack'); if (workbookBack) workbookBack.onclick = () => { S.workbookData = null; render(); };
+  on('[data-workbook-tab]', b => { S.workbookTab = +b.dataset.workbookTab; render(); });
+  const workbookSave = $('#workbookSave');
+  if (workbookSave) workbookSave.onclick = async () => {
+    const edits = [...document.querySelectorAll('[data-workbook-cell]')].filter(input => input.value !== input.dataset.original).map(input => {
+      const raw = input.value.trim();
+      return { address: input.dataset.workbookCell, value: raw === '' ? null : (/^-?(?:\d+\\.?\d*|\\.\d+)$/.test(raw) ? Number(raw) : raw) };
+    });
+    if (!edits.length) { const m=$('#workbookMessage'); if(m)m.textContent='No cell changes to save.'; return; }
+    workbookSave.disabled = true; workbookSave.textContent = 'Saving…';
+    const message = $('#workbookMessage');
+    try {
+      const result = await api('POST', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}/cells`, { edits });
+      if (message) message.textContent = result.message;
+      S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}`);
+      render();
+      const m=$('#workbookMessage'); if(m)m.textContent=result.message;
+    } catch(e) { if(message)message.textContent=e.message; }
+    finally { const b=$('#workbookSave'); if(b){b.disabled=false;b.textContent='Save changes';} }
+  };
+
+  // Spreadsheet navigation: Enter and arrow keys move to the next editable cell.
+  document.querySelectorAll('[data-workbook-cell]').forEach(input => {
+    input.addEventListener('keydown', e => {
+      if (!['Enter','ArrowDown','ArrowUp'].includes(e.key)) return;
+      e.preventDefault();
+      const m=input.dataset.workbookCell.match(/^([A-Z]+)(\\d+)$/);
+      if(!m) return;
+      const col=m[1], row=Number(m[2]), direction=e.key==='ArrowUp'?-1:1;
+      const all=[...document.querySelectorAll('[data-workbook-cell]')];
+      let target=null;
+      for(let r=row+direction;r>=1;r+=direction){
+        target=all.find(x=>x.dataset.workbookCell===col+r);
+        if(target) break;
+      }
+      if(!target && e.key==='Enter'){
+        const idx=all.indexOf(input); target=all[idx+1]||null;
+      }
+      if(target){target.focus();target.select();}
+    });
+  });
+  if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonthsLoaded && !S.workbookMonthsLoading) {
+    S.workbookMonthsLoading = true;
+    api('GET','/api/monthly-templates').then(rows => {
+      S.workbookMonths = Array.isArray(rows) ? rows : [];
+      S.workbookMonthsLoaded = true;
+      render();
+    }).catch(e=>toast('Could not load uploaded production months: ' + e.message))
+      .finally(() => { S.workbookMonthsLoading = false; });
+  }
   // Monthly production workbook upload
   const monthlySubmit = $('#monthlySubmit');
   if (monthlySubmit) {
-    const monthInput = $('#monthlyMonth'), fileInput = $('#monthlyFile'), message = $('#monthlyMessage'), history = $('#monthlyHistory');
-    monthInput.value = new Date().toISOString().slice(0, 7);
+    const fileInput = $('#monthlyFile'), message = $('#monthlyMessage'), history = $('#monthlyHistory');
     api('GET', '/api/monthly-templates').then(rows => {
       history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
     }).catch(e => { history.textContent = e.message; });
     monthlySubmit.onclick = async () => {
-      const file = fileInput.files[0], month = monthInput.value; message.textContent = '';
-      if (!month) { message.textContent = 'Choose the reporting month.'; return; }
+      const file = fileInput.files[0]; message.textContent = '';
       if (!file || !/\.xlsx$/i.test(file.name)) { message.textContent = 'Choose an .xlsx workbook.'; return; }
       if (file.size > 10 * 1024 * 1024) { message.textContent = 'File is over 10 MB.'; return; }
-      const fd = new FormData(); fd.append('month', month); fd.append('file', file);
+      const fd = new FormData(); fd.append('file', file);
       monthlySubmit.disabled = true; monthlySubmit.textContent = 'Validating…';
       try {
         const result = await api('POST', '/api/monthly-templates', fd, true);
         message.textContent = `Validated and saved: ${result.monthName} ${result.month.slice(0,4)}. ${result.dateHeaderRows} date-header rows checked.`;
         fileInput.value = '';
         const rows = await api('GET', '/api/monthly-templates');
-        history.textContent = 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ');
+        S.workbookMonths = Array.isArray(rows) ? rows : [];
+        S.workbookMonthsLoaded = true;
+        history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
       } catch (e) { message.textContent = e.message; }
       finally { monthlySubmit.disabled = false; monthlySubmit.textContent = 'Validate and upload monthly workbook'; }
     };

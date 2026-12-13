@@ -165,14 +165,26 @@ function excelDateKey(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
   return null;
 }
+async function inferReportMonth(filePath) {
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(filePath);
+  const main = wb.getWorksheet('Sheet1');
+  if (!main) return null;
+  let month = null;
+  main.eachRow({ includeEmpty: false }, row => {
+    if (month) return;
+    const firstDay = excelDateKey(row.getCell(4).value);
+    if (firstDay && /^\d{4}-\d{2}-01$/.test(firstDay)) month = firstDay.slice(0, 7);
+  });
+  return month;
+}
 async function validateMonthlyTemplate(filePath, month) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return 'Choose a valid reporting month.';
   const [year, monthNo] = month.split('-').map(Number), monthName = monthLabel(month);
   const days = new Date(Date.UTC(year, monthNo, 0)).getUTCDate();
   const expected = Array.from({ length: days }, (_, i) => new Date(Date.UTC(year, monthNo - 1, i + 1)).toISOString().slice(0, 10));
   const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(filePath);
-  if (wb.worksheets.length !== 3 || wb.worksheets.map(s => s.name).join('|') !== `Sheet1|${monthName}|Sheet2`)
-    return `Incorrect Excel uploaded. Required sheet order: Sheet1, ${monthName}, Sheet2.`;
+  if (wb.worksheets.length !== 2 || wb.worksheets.map(s => s.name).join('|') !== `Sheet1|${monthName}`)
+    return `Incorrect Excel uploaded. Required sheet order: Sheet1, ${monthName}.`;
   const main = wb.getWorksheet('Sheet1'); let dateHeaderRows = 0, summaryHeaderFound = false;
   let mismatch = false;
   main.eachRow({ includeEmpty: false }, row => {
@@ -201,7 +213,8 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
   const f = req.file;
   if (!f) return bad(res, 'Choose the SKK monthly production workbook in .xlsx format (up to 10 MB).');
   const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
-  const month = str(req.body.month, 7);
+  let month = str(req.body.month, 7);
+  if (!month) { try { month = await inferReportMonth(f.path); } catch (e) { return drop('Could not detect the reporting month from Sheet1 date headers.'); } }
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return drop('Choose a valid reporting month.');
   if (db.prepare('SELECT 1 FROM monthly_templates WHERE report_month = ?').get(month))
     return drop('A monthly production template has already been uploaded for this month.');
@@ -216,6 +229,255 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
   } catch (e) { return drop('A template for this month already exists. Refresh and check monthly uploads.'); }
   res.json({ ok: true, id, month, monthName: validation.monthName, dateHeaderRows: validation.dateHeaderRows });
 });
+
+/* ---------------- monthly workbook spreadsheet editor ---------------- */
+function workbookCellValue(cell) {
+  const v = cell.value;
+  if (v == null) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object') {
+    if (v.formula) return { formula: v.formula, value: v.result ?? '' };
+    if (v.richText) return v.richText.map(x => x.text).join('');
+    if (v.text) return v.text;
+    if (v.result !== undefined) return v.result;
+    return '';
+  }
+  return v;
+}
+function excelColor(color) {
+  if (!color) return null;
+  if (color.argb) return '#' + color.argb.slice(-6);
+  if (color.rgb) return '#' + color.rgb.slice(-6);
+  return null;
+}
+
+function recalculateProductionWorkbook(wb) {
+  const main = wb.getWorksheet('Sheet1');
+  const summary = wb.worksheets.find(ws => ws !== main && ws.name !== 'Sheet2');
+  if (!main || !summary) throw new Error('Sheet1 or monthly analysis sheet is missing.');
+
+  // The daily columns are D:AG (30 days); AH is Total and AI is Balance.
+  for (let row = 1; row <= main.rowCount; row++) {
+    const total = main.getCell(row, 34), balance = main.getCell(row, 35);
+    if (typeof total.value === 'object' && total.value && total.value.formula) {
+      total.value = { formula: `SUM(D${row}:AG${row})`, result: 0 };
+    }
+    if (typeof balance.value === 'object' && balance.value && balance.value.formula) {
+      balance.value = { formula: `B${row}-AH${row}`, result: 0 };
+    }
+  }
+  // Achieved Target must link to Sheet1 Total (AH), never Balance (AI).
+  for (let row = 1; row <= summary.rowCount; row++) {
+    const cell = summary.getCell(row, 7), v = cell.value;
+    if (v && typeof v === 'object' && v.formula && /Sheet1!\$?AI\$?\d+/i.test(v.formula)) {
+      cell.value = { formula: v.formula.replace('AI', 'AH'), result: 0 };
+    }
+  }
+
+  const active = new Set();
+  const evaluateCell = (ws, address) => {
+    const key = ws.name + '!' + address;
+    if (active.has(key)) return null;
+    const cell = ws.getCell(address), v = cell.value;
+    if (typeof v === 'number') return v;
+    if (v == null || v === '') return 0;
+    if (!(v && typeof v === 'object' && v.formula)) return typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : 0;
+    active.add(key);
+    const formula = String(v.formula).replace(/^=/, '').trim();
+    let result = null;
+    const sum = formula.match(/^SUM\(([A-Z]+\d+):([A-Z]+\d+)\)$/i);
+    if (sum) {
+      const parse = a => { const m=a.match(/^([A-Z]+)(\d+)$/i); let c=0; for(const ch of m[1].toUpperCase()) c=c*26+ch.charCodeAt(0)-64; return {c,r:+m[2]}; };
+      const a=parse(sum[1]), b=parse(sum[2]); let total=0;
+      for(let rr=a.r;rr<=b.r;rr++) for(let cc=a.c;cc<=b.c;cc++){ const x=evaluateCell(ws, ws.getCell(rr,cc).address); if(typeof x==='number') total+=x; }
+      result=total;
+    } else {
+      const iferr = formula.match(/^IFERROR\((.*),\s*["']([^"']*)["']\)$/i);
+      const expr = iferr ? iferr[1] : formula;
+      try {
+        const tokens = expr.match(/(?:Sheet1!)?\$?[A-Z]{1,3}\$?\d+|\d+(?:\.\d+)?|[()+*/-]/gi);
+        if (!tokens || tokens.join('').toUpperCase() !== expr.replace(/\s+/g,'').toUpperCase().replace(/^\+/,'+')) throw new Error('Unsupported formula');
+        let pos=0;
+        const primary=()=>{ const t=tokens[pos++]; if(t==='('){const n=add();if(tokens[pos++]!==')')throw new Error('Parenthesis');return n;} if(t==='+'||t==='-'){const n=primary();return t==='-'?-n:n;} if(!t)throw new Error('Missing value'); if(/^\d/.test(t))return Number(t);
+          const parts=t.split('!'), ref=parts.length===2?parts[1]:t, target=parts.length===2?wb.getWorksheet(parts[0]):ws;
+          if(!target)throw new Error('Unknown sheet'); return evaluateCell(target,ref.replace(/\$/g,'')) ?? 0; };
+        const mul=()=>{let n=primary();while(tokens[pos]==='*'||tokens[pos]==='/'){const op=tokens[pos++],b=primary();n=op==='*'?n*b:(b===0?NaN:n/b);}return n;};
+        const add=()=>{let n=mul();while(tokens[pos]==='+'||tokens[pos]==='-'){const op=tokens[pos++],b=mul();n=op==='+'?n+b:n-b;}return n;};
+        const n=add(); if(pos!==tokens.length)throw new Error('Trailing formula'); result=Number.isFinite(n)?n:null;
+      } catch { result=null; }
+      if(result===null && iferr) result=iferr[2];
+    }
+    active.delete(key);
+    if(result===null || result===undefined) return null;
+    cell.value = { formula: v.formula, result };
+    return result;
+  };
+  for (const ws of [main, summary]) {
+    ws.eachRow({ includeEmpty: false }, row => row.eachCell({ includeEmpty: false }, cell => {
+      if (cell.value && typeof cell.value === 'object' && cell.value.formula) evaluateCell(ws, cell.address);
+    }));
+  }
+  wb.calcProperties = { ...(wb.calcProperties || {}), calcMode: 'auto', fullCalcOnLoad: true, forceFullCalc: true };
+}
+
+function workbookGrid(ws, editable) {
+  const rows = [];
+  for (let r = 1; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r), cells = [];
+    for (let c = 1; c <= ws.columnCount; c++) {
+      const cell = row.getCell(c), value = workbookCellValue(cell);
+      const fill = cell.fill && cell.fill.type === 'pattern' && cell.fill.pattern === 'solid' ? excelColor(cell.fill.fgColor) : null;
+      const fontColor = excelColor(cell.font && cell.font.color);
+      const border = {};
+      for (const side of ['top','right','bottom','left']) {
+        const edge = cell.border && cell.border[side];
+        if (edge && edge.style) border[side] = { style: edge.style, color: excelColor(edge.color) || '#B7C3CC' };
+      }
+      cells.push({
+        address: cell.address, value,
+        editable: !!editable && cell.type !== ExcelJS.ValueType.Date && !(value && typeof value === 'object' && value.formula),
+        style: { fill, bold: !!(cell.font && cell.font.bold), italic: !!(cell.font && cell.font.italic),
+          fontColor, fontSize: cell.font && cell.font.size || null,
+          horizontal: cell.alignment && cell.alignment.horizontal || null,
+          vertical: cell.alignment && cell.alignment.vertical || null,
+          wrap: !!(cell.alignment && cell.alignment.wrapText), border }
+      });
+    }
+    rows.push(cells);
+  }
+  const widths = [];
+  for (let c = 1; c <= ws.columnCount; c++) widths.push(Math.max(64, Math.min(320, Math.round(((ws.getColumn(c).width || 12) * 7) + 18))));
+  return { name: ws.name, rows, rowCount: ws.rowCount, columnCount: ws.columnCount, widths,
+    rowHeights: rows.map((_, i) => ws.getRow(i + 1).height || 22),
+    merges: ws.model && ws.model.merges || [] };
+}
+app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, res) => {
+  const month = str(req.params.month, 7), template = dailyTemplate(month);
+  if (!template) return bad(res, 'Monthly workbook not found.', 404);
+  const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
+  if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
+  try {
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
+    recalculateProductionWorkbook(wb);
+    await wb.xlsx.writeFile(p);
+    const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
+    if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
+    res.json({ month, monthName: template.month_name, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
+  } catch (e) { console.error('Workbook read failed:', e); return bad(res, 'Could not open this monthly workbook.'); }
+});
+app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async (req, res) => {
+  const month = str(req.params.month, 7), template = dailyTemplate(month), edits = req.body && req.body.edits;
+  if (!template) return bad(res, 'Monthly workbook not found.', 404);
+  if (!Array.isArray(edits) || !edits.length || edits.length > 500) return bad(res, 'Submit between 1 and 500 cell changes.');
+  const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
+  if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
+  try {
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
+    const ws = wb.getWorksheet('Sheet1');
+    if (!ws) return bad(res, 'Sheet1 is missing.', 422);
+    for (const edit of edits) {
+      const address = str(edit.address, 8);
+      if (!/^[A-Z]{1,3}[1-9][0-9]{0,4}$/.test(address)) return bad(res, 'Invalid cell address.');
+      const cell = ws.getCell(address);
+      if (cell.value && typeof cell.value === 'object' && cell.value.formula) return bad(res, 'Formula cells cannot be overwritten.');
+      if (edit.value === null || edit.value === '') cell.value = null;
+      else if (typeof edit.value === 'number' && Number.isFinite(edit.value)) cell.value = edit.value;
+      else if (typeof edit.value === 'string' && edit.value.length <= 500) cell.value = edit.value;
+      else return bad(res, 'Cell values must be text, numbers, or blank (maximum 500 characters).');
+    }
+    recalculateProductionWorkbook(wb);
+    await wb.xlsx.writeFile(p);
+    res.json({ ok: true, updated: edits.length, message: 'Sheet1 changes saved. Total, Balance and monthly analysis calculations have been refreshed.' });
+  } catch (e) { console.error('Workbook cell update failed:', e); return bad(res, 'Could not save workbook changes.'); }
+});
+
+/* ---------------- daily production entry ---------------- */
+const DAILY_FIELDS = [
+  { row: 3, category: 'Dariba', name: 'RD Mines', unit: 'Blast' },
+  { row: 6, category: 'Exploration', name: 'Surface, Zawar', unit: 'Mtr' },
+  { row: 7, category: 'Exploration', name: 'UG, Zawar', unit: 'Mtr' },
+  { row: 8, category: 'Exploration', name: 'UG, Kayad', unit: 'Mtr' },
+  { row: 9, category: 'Exploration', name: 'Surface, RD Mines', unit: 'Mtr' },
+  { row: 12, category: 'Open Cast', name: 'Thandiberi', unit: 'Tonne' },
+  { row: 13, category: 'Open Cast', name: 'Amli', unit: 'Tonne' },
+  { row: 14, category: 'Open Cast', name: 'Screen', unit: 'Tonne' },
+  { row: 17, category: 'Bicholim Mines (GOA)', name: 'Equipment Hiring', unit: 'Amount' },
+  { row: 20, category: 'Crushers', name: 'Umarda', unit: 'Tonne' },
+  { row: 21, category: 'Crushers', name: 'DPR', unit: 'Tonne' },
+  { row: 24, category: 'Logistics', name: 'Bulkers', unit: 'Amount' },
+  { row: 25, category: 'Logistics', name: 'Trailors', unit: 'Amount' },
+  { row: 28, category: 'Ore Transportation', name: 'Zawar Consolidation & Transportation', unit: 'Tonne' },
+  { row: 29, category: 'Ore Transportation', name: 'Kayad Loading', unit: 'Tonne' },
+  { row: 32, category: 'Kendadih', name: 'Kendadih Production', unit: 'Tonne' },
+  { row: 33, category: 'Kendadih', name: 'Kendadih Development', unit: 'Mtrs' }
+];
+function validReportDate(month, date) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.slice(0, 7) !== month) return false;
+  const d = new Date(date + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date && date <= today();
+}
+function dailyTemplate(month) {
+  return db.prepare('SELECT * FROM monthly_templates WHERE report_month = ?').get(month);
+}
+app.get('/api/daily-production', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.query.month, 7), date = str(req.query.date, 10);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return bad(res, 'Choose a valid reporting month.');
+  const template = dailyTemplate(month);
+  if (!template) return bad(res, 'Upload the monthly production workbook before entering daily figures.', 404);
+  if (date && !validReportDate(month, date)) return bad(res, 'Choose a valid date within this month (not in the future).');
+  const entry = date ? db.prepare('SELECT * FROM daily_production_entries WHERE report_month = ? AND report_date = ?').get(month, date) : null;
+  res.json({ month, monthName: template.month_name, fields: DAILY_FIELDS,
+    date, values: entry ? J(entry.values_json, {}) : {}, updatedAt: entry ? entry.updated_at : null });
+});
+app.post('/api/daily-production', auth, allow('supervisor'), async (req, res) => {
+  const month = str(req.body.month, 7), date = str(req.body.date, 10), raw = req.body.values;
+  if (!validReportDate(month, date)) return bad(res, 'Choose a valid reporting date within the selected month (not in the future).');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad(res, 'Enter the daily figures before saving.');
+  const template = dailyTemplate(month);
+  if (!template) return bad(res, 'Upload the monthly production workbook before entering daily figures.', 404);
+  const values = {};
+  for (const field of DAILY_FIELDS) {
+    const value = raw[String(field.row)];
+    if (value === '' || value === null || value === undefined) { values[field.row] = null; continue; }
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return bad(res, field.name + ' must be a non-negative number or left blank.');
+    values[field.row] = n;
+  }
+  const workbookPath = path.join(UPLOAD_DIR, path.basename(template.stored_name));
+  if (!fs.existsSync(workbookPath)) return bad(res, 'The saved monthly workbook file is missing. Please upload it again.', 404);
+  try {
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(workbookPath);
+    const ws = wb.getWorksheet('Sheet1');
+    const [year, monthNo] = month.split('-').map(Number), day = Number(date.slice(8, 10));
+    const expectedFirst = new Date(Date.UTC(year, monthNo - 1, 1)).toISOString().slice(0, 10);
+    let dateCol = null;
+    ws.eachRow({ includeEmpty: false }, row => {
+      if (excelDateKey(row.getCell(4).value) === expectedFirst) dateCol = 3 + day;
+    });
+    if (!dateCol) return bad(res, 'Could not locate the daily date column in the uploaded workbook.');
+    for (const field of DAILY_FIELDS) ws.getRow(field.row).getCell(dateCol).value = values[field.row];
+    recalculateProductionWorkbook(wb);
+    await wb.xlsx.writeFile(workbookPath);
+    const existing = db.prepare('SELECT id, created_at FROM daily_production_entries WHERE report_month = ? AND report_date = ?').get(month, date);
+    const at = nowISO(), id = existing ? existing.id : nextId('DP');
+    db.prepare(`INSERT INTO daily_production_entries(id,report_month,report_date,values_json,by_id,by_name,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(report_month,report_date) DO UPDATE SET
+      values_json=excluded.values_json, by_id=excluded.by_id, by_name=excluded.by_name, updated_at=excluded.updated_at`)
+      .run(id, month, date, JSON.stringify(values), req.user.emp_id, req.user.name, existing ? existing.created_at : at, at);
+    res.json({ ok: true, month, date, updatedAt: at, message: 'Daily figures saved and monthly workbook updated.' });
+  } catch (e) {
+    console.error('Daily production save failed:', e);
+    return bad(res, 'Could not update the monthly workbook. No success was reported; please try again.');
+  }
+});
+app.get('/api/daily-production/:month/download', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7), template = dailyTemplate(month);
+  if (!template) return bad(res, 'Monthly workbook not found.', 404);
+  const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
+  if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
+  res.download(p, `SKK_Daily_Production_Report_${month}.xlsx`);
+});
+
 function cellVal(v) {
   if (v == null) return '';
   if (v instanceof Date) return v.toISOString().slice(0, 10).split('-').reverse().join('-');
@@ -242,7 +504,7 @@ async function readSheet(file, sheetName) {
   ws.eachRow({ includeEmpty: false }, row => { const vals = row.values.slice(1).map(cellVal); if (vals.some(x => x !== '')) rows.push(vals); });
   return rows;
 }
-app.post('/api/uploads', auth, allow('supervisor', 'depthead', 'pm', 'hr'), upload.single('file'), async (req, res) => {
+app.post('/api/uploads', auth, allow('supervisor'), upload.single('file'), async (req, res) => {
   const u = req.user, f = req.file;
   if (!f) return bad(res, 'Choose an Excel file (.xlsx, .xls or .csv, up to 10 MB).');
   const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };

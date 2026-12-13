@@ -319,3 +319,29 @@ td.r,th.r{text-align:right}
 .btn svg,.side-foot svg{width:18px;height:18px;flex:0 0 auto}
 .side-foot button{width:100%}
 #tvBtn{white-space:nowrap}
+
+/* Monthly workbook grid: preserve the uploaded Excel appearance and lock the first two Sheet1 columns. */
+.workbook-scroll{overflow:auto;border:1px solid var(--line);border-radius:8px;max-width:100%;background:var(--surface)}
+.workbook-table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:12px}
+.workbook-table td,.workbook-table th{border-right:1px solid #cbd3da;border-bottom:1px solid #cbd3da;padding:0;box-sizing:border-box}
+.workbook-table tr:first-child td,.workbook-table tr:first-child th{border-top:1px solid #cbd3da}
+.workbook-table .workbook-rownum{position:sticky;left:0;z-index:10;width:42px;min-width:42px;max-width:42px;text-align:center;background:#eef1f4;color:#475467;font-weight:600;padding:5px 3px}
+.workbook-table .workbook-cell{height:100%;min-height:22px;background:#fff;color:#263445}
+.workbook-table .workbook-cell input{display:block;min-height:22px;color:inherit!important}
+.workbook-table .workbook-sticky{background-clip:padding-box;box-shadow:2px 0 4px rgba(20,35,50,.16);isolation:isolate}
+.workbook-table .workbook-cell.workbook-sticky input{color:inherit!important}
+.workbook-table input:disabled{opacity:1;cursor:default}
+.workbook-table input:not(:disabled){outline:0}
+.workbook-table input:not(:disabled):focus{box-shadow:inset 0 0 0 2px #3976B8;background:#fff!important}
+.workbook-table td,.workbook-table th{color:#263445}
+.workbook-table .workbook-rownum{color:#475467}
+.workbook-card{min-width:0}
+
+/* Readable workbook colors and reliable three-column frozen pane. */
+.workbook-table .workbook-cell input{font-size:12px;line-height:1.35}
+.workbook-table .workbook-cell.workbook-sticky{border-right:1px solid #aab7c4}
+.workbook-table .workbook-rownum{background:#eef2f6}
+
+/* Keep workbook grid lines subtle; the source's thicker category outlines are capped. */
+.workbook-table td,.workbook-table th{border-color:#C8D1D9}
+.workbook-table .workbook-cell{box-shadow:none}
