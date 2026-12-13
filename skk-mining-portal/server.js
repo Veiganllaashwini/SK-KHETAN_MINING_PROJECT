@@ -23,6 +23,7 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '200kb' }));
 app.use((req, res, next) => {
   res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' });
+  if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   if (req.method !== 'GET' && req.path.startsWith('/api/')) {             // block cross-site form posts
     const o = req.get('origin');
     if (o && new URL(o).host !== req.get('host')) return res.status(403).json({ error: 'Request blocked.' });
@@ -414,7 +415,7 @@ app.post('/api/monthly-workbook/:month/lock/acquire', auth, allow('supervisor'),
   const supplied = str(req.body && req.body.lockToken, 100);
   db.exec('BEGIN IMMEDIATE');
   try {
-    let row = db.prepare('SELECT emp_id, by_name, expires_at, lock_token FROM monthly_workbook_locks WHERE report_month = ?').get(month);
+    let row = db.prepare('SELECT emp_id, by_name, expires_at, lock_token, session_token FROM monthly_workbook_locks WHERE report_month = ?').get(month);
     if (row && row.expires_at > nowIso) {
       if (row.emp_id === req.user.emp_id && row.session_token === req.token && supplied && supplied === row.lock_token) {
         db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND lock_token = ?').run(expires, nowIso, month, supplied);
