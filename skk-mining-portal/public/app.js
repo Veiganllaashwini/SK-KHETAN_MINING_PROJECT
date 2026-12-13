@@ -474,6 +474,11 @@ function vDailyEntry() {
       if (ri === 4) parts.push('background:#DCE6F1;color:#24364B;font-weight:700');
       if (ci === 1 && ri >= 4) parts.push('font-weight:700;background:#D9EAF7;color:#24415B;text-align:center;vertical-align:middle');
       if (ci === 4 && ri >= 5) parts.push('background:#FCE4D6;color:#263445');
+      if (ri === 4 && ci === 1) parts.push('background:#D9EAF7;color:#24415B;font-weight:700;text-align:center');
+      if (ci === 7 && ri >= 5) {
+        const vv=cell.value, n=vv&&typeof vv==='object'?vv.value:vv, p=typeof n==='number'?Math.max(0,Math.min(1,n)):null;
+        if(p!==null){ const bg=p<0.2?'#B91C1C':p<0.4?'#F4B4B4':p<0.6?'#FFFFFF':p<0.8?'#B7E1C1':'#23834A'; const fg=p<0.2||p>=0.8?'#FFFFFF':p<0.4?'#7F1D1D':p>=0.6?'#14532D':'#263445'; parts.push('background:'+bg+';color:'+fg+';font-weight:600'); }
+      }
       if (typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
       if (typeof cell.value === 'string' && /Monthly\\s*Target/i.test(cell.value)) parts.push('font-weight:700;color:#24364B');
       if (typeof cell.value === 'string' && /\\b\\d{1,2}(st|nd|rd|th)\\b.*20\\d{2}/i.test(cell.value)) parts.push('font-weight:700;background:#E8EFF7;color:#24364B');
@@ -489,7 +494,7 @@ function vDailyEntry() {
     ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.name==='September' && row.every(x=>x.value===''||x.value==null) ? 9 : (sheet.rowHeights?.[ri] || 22)}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
       if (mergeCovered.has(ri+','+ci)) return '';
       const merge=mergeStarts.get(ri+','+ci);
-      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' && sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
       const width=sheet.widths?.[ci] || 110, span=merge?.colSpan||1, rowspan=merge?.rowSpan||1, totalWidth=Array.from({length:span},(_,n)=>sheet.widths?.[ci+n]||110).reduce((x,y)=>x+y,0), sticky=sheet.name==='Sheet1'&&ci<3;
       const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
       const style=`width:${totalWidth}px;min-width:${totalWidth}px;max-width:${totalWidth}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
