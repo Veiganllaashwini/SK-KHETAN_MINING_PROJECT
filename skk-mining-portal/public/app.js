@@ -151,7 +151,7 @@ function genSite(name, i) {
 }
 
 /* ---------- local UI state ---------- */
-const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false, dailyData: null, dailyMonth: '', dailyDate: '', workbookLock: null, workbookLockTimer: null, workbookLockLastBeat: 0, workbookFinishedEditing: false };
+const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false, dailyData: null, dailyMonth: '', dailyDate: '', workbookLock: null, workbookLockTimer: null, workbookLockLastBeat: 0, workbookFinishedEditing: false, monthlyUploadPollTimer: null };
 const me = () => USERS[S.uid];
 const load = () => ST;
 
@@ -490,9 +490,9 @@ function vDailyEntry() {
     return parts.join(';');
   };
   const lockMessage = lock.canEdit
-    ? '<div class="route-note" style="border-left:4px solid #23834A">You have editing access. Other supervisors can view this workbook but cannot edit while you are working.</div>'
+    ? '<div class="route-note" style="border-left:4px solid #23834A">You have editing access on this device. Other supervisors and other devices using your login can view only.</div>'
     : lock.locked
-      ? '<div class="route-note" style="border-left:4px solid #D97706">Currently being edited by <b>'+esc(lock.owner || 'another supervisor')+'</b>. You can view the workbook, but editing is temporarily disabled.</div>'
+      ? '<div class="route-note" style="border-left:4px solid #D97706">'+(lock.sameUserOtherDevice ? 'Your account is already editing this workbook on another device. Close editing there before taking control here.' : 'Currently being edited by <b>'+esc(lock.owner || 'another supervisor')+'</b>. You can view the workbook, but editing is temporarily disabled.')+'</div>'
       : '<div class="route-note">This workbook is currently available as read-only. Select “Start editing” to take the editing lock.</div>';
   return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">One shared workbook for all sites · one editor at a time</span></div>
     ${lockMessage}
@@ -520,7 +520,7 @@ async function loadMonthlyWorkbook() {
   S.workbookFinishedEditing = false;
   try {
     const lock = await api('POST', `/api/monthly-workbook/${encodeURIComponent(month)}/lock/acquire`, {});
-    S.workbookLock = lock.acquired ? { locked: true, owner: lock.owner, expiresAt: lock.expiresAt, isMine: true, canEdit: true, token: lock.token } : { locked: !!lock.locked, owner: lock.owner, expiresAt: lock.expiresAt, isMine: false, canEdit: false };
+    S.workbookLock = lock.acquired ? { locked: true, owner: lock.owner, expiresAt: lock.expiresAt, isMine: true, canEdit: true, token: lock.token } : { locked: !!lock.locked, owner: lock.owner, expiresAt: lock.expiresAt, isMine: false, sameUserOtherDevice: !!lock.sameUserOtherDevice, canEdit: false };
     S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(month)}`);
     S.workbookTab = 0;
     render();
@@ -590,7 +590,7 @@ async function acquireWorkbookEditing() {
     const result = await api('POST', url + '/lock/acquire', {});
     S.workbookLock = result.acquired
       ? { locked: true, owner: result.owner, expiresAt: result.expiresAt, isMine: true, canEdit: true, token: result.token }
-      : { locked: !!result.locked, owner: result.owner, expiresAt: result.expiresAt, isMine: false, canEdit: false };
+      : { locked: !!result.locked, owner: result.owner, expiresAt: result.expiresAt, isMine: false, sameUserOtherDevice: !!result.sameUserOtherDevice, canEdit: false };
     if (result.acquired) { S.workbookLockLastBeat = Date.now(); S.workbookData = await api('GET', url); }
     render();
   } catch(e) { toast(e.message); }
@@ -619,6 +619,7 @@ function vUpload() {
     </div>
     <div class="route-note">The server checks sheet order, summary headings and every daily date header before saving. Only one workbook is allowed per month.</div>
     <div class="actions" style="margin-top:12px"><button class="btn primary" id="monthlySubmit">Validate and upload monthly workbook</button></div>
+      <div id="monthlyLockMessage" class="route-note" style="margin-top:10px" aria-live="polite">Checking upload availability…</div>
     <div id="monthlyMessage" class="sub" style="margin-top:10px" aria-live="polite"></div><div id="monthlyHistory" class="sub" style="margin-top:8px"></div>
   </div>` : '';
   const isOT = type === 'Overtime Sheet';
@@ -1210,19 +1211,20 @@ function bindView() {
     finally { const b=$('#workbookSave'); if(b){b.disabled=false;b.textContent='Save changes';} }
   };
 
-  // Enter and Page Down move to the next editable cell; Page Up moves back.
-  // Use the rendered editable-cell order so merged cells and locked/formula cells are skipped.
-  document.querySelectorAll('[data-workbook-cell]').forEach(input => {
-    input.addEventListener('keydown', e => {
-      if (!['Enter','PageDown','PageUp','ArrowDown','ArrowUp'].includes(e.key)) return;
-      e.preventDefault();
-      const all = [...document.querySelectorAll('[data-workbook-cell]')];
-      const index = all.indexOf(input);
-      const backwards = e.key === 'PageUp' || e.key === 'ArrowUp';
-      const target = all[index + (backwards ? -1 : 1)];
-      if (target) { target.focus(); target.select(); }
-    });
-  });
+  // Spreadsheet navigation: vertical keys stay in the same column; left/right stay on the row.
+  document.querySelectorAll('[data-workbook-cell]').forEach(input => input.addEventListener('keydown', e => {
+    if (!['Enter','PageDown','PageUp','ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(e.key)) return;
+    const all=[...document.querySelectorAll('[data-workbook-cell]')];
+    const pos=el=>{const m=el.dataset.workbookCell.match(/^([A-Z]+)(\\d+)$/);return m?{row:+m[2],col:[...m[1]].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0)}:null;};
+    const here=pos(input); if(!here)return;
+    const vertical=['Enter','PageDown','PageUp','ArrowDown','ArrowUp'].includes(e.key);
+    const dir=['PageUp','ArrowUp','ArrowLeft'].includes(e.key)?-1:1;
+    const candidates=all.map(el=>({el,p:pos(el)})).filter(x=>x.p&&x.el!==input&&
+      (vertical ? x.p.col===here.col&&(dir>0?x.p.row>here.row:x.p.row<here.row) :
+       x.p.row===here.row&&(dir>0?x.p.col>here.col:x.p.col<here.col)));
+    candidates.sort((a,b)=>vertical?(dir>0?a.p.row-b.p.row:b.p.row-a.p.row):(dir>0?a.p.col-b.p.col:b.p.col-a.p.col));
+    if(candidates[0]){e.preventDefault();candidates[0].el.focus();candidates[0].el.select();}
+  }));
   if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonthsLoaded && !S.workbookMonthsLoading) {
     S.workbookMonthsLoading = true;
     api('GET','/api/monthly-templates').then(rows => {
@@ -1239,22 +1241,43 @@ function bindView() {
     api('GET', '/api/monthly-templates').then(rows => {
       history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
     }).catch(e => { history.textContent = e.message; });
-    monthlySubmit.onclick = async () => {
-      const file = fileInput.files[0]; message.textContent = '';
-      if (!file || !/\.xlsx$/i.test(file.name)) { message.textContent = 'Choose an .xlsx workbook.'; return; }
-      if (file.size > 10 * 1024 * 1024) { message.textContent = 'File is over 10 MB.'; return; }
-      const fd = new FormData(); fd.append('file', file);
-      monthlySubmit.disabled = true; monthlySubmit.textContent = 'Validating…';
-      try {
-        const result = await api('POST', '/api/monthly-templates', fd, true);
-        message.textContent = `Validated and saved: ${result.monthName} ${result.month.slice(0,4)}. ${result.dateHeaderRows} date-header rows checked.`;
-        fileInput.value = '';
-        const rows = await api('GET', '/api/monthly-templates');
-        S.workbookMonths = Array.isArray(rows) ? rows : [];
-        S.workbookMonthsLoaded = true;
-        history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
-      } catch (e) { message.textContent = e.message; }
-      finally { monthlySubmit.disabled = false; monthlySubmit.textContent = 'Validate and upload monthly workbook'; }
+    const lockMessage=$('#monthlyLockMessage');
+    const checkMonthlyUploadLock=async()=>{
+      try{
+        const status=await api('GET','/api/monthly-templates/upload-lock');
+        if(status.locked){
+          monthlySubmit.disabled=true;
+          lockMessage.textContent=status.sameUserOtherDevice?'Your account is uploading a workbook from another device. Upload is disabled here until it finishes.':`${status.owner||'Another supervisor'} is uploading a monthly workbook. Please wait.`;
+        }else{
+          if(!['Reserving upload…','Validating…'].includes(monthlySubmit.textContent))monthlySubmit.disabled=false;
+          lockMessage.textContent='Upload is available. Once one supervisor starts, other supervisors are temporarily blocked.';
+        }
+      }catch(e){lockMessage.textContent='Could not check upload availability: '+e.message;}
+    };
+    checkMonthlyUploadLock();
+    clearInterval(S.monthlyUploadPollTimer);
+    S.monthlyUploadPollTimer=setInterval(()=>{if(S.view==='upload')checkMonthlyUploadLock();},5000);
+    monthlySubmit.onclick=async()=>{
+      const file=fileInput.files[0];message.textContent='';
+      if(!file||!/\\.xlsx$/i.test(file.name)){message.textContent='Choose an .xlsx workbook.';return;}
+      if(file.size>10*1024*1024){message.textContent='File is over 10 MB.';return;}
+      monthlySubmit.disabled=true;monthlySubmit.textContent='Reserving upload…';let lockToken=null;
+      try{
+        const reservation=await api('POST','/api/monthly-templates/upload-lock/acquire',{});
+        if(!reservation.acquired)throw new Error(reservation.sameUserOtherDevice?'Your account is already uploading from another device. Please wait.':`${reservation.owner||'Another supervisor'} is uploading. Please wait.`);
+        lockToken=reservation.token;
+        const fd=new FormData();fd.append('file',file);fd.append('uploadLockToken',lockToken);
+        monthlySubmit.textContent='Validating…';
+        const result=await api('POST','/api/monthly-templates',fd,true);
+        message.textContent=`Validated and saved: ${result.monthName} ${result.month.slice(0,4)}. ${result.dateHeaderRows} date-header rows checked.`;
+        fileInput.value='';
+        const rows=await api('GET','/api/monthly-templates');S.workbookMonths=Array.isArray(rows)?rows:[];S.workbookMonthsLoaded=true;
+        history.textContent=rows.length?'Uploaded months: '+rows.map(x=>`${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · '):'No monthly workbooks uploaded yet.';
+      }catch(e){message.textContent=e.message;}
+      finally{
+        if(lockToken)try{await api('POST','/api/monthly-templates/upload-lock/release',{lockToken});}catch(_){}
+        monthlySubmit.textContent='Validate and upload monthly workbook';await checkMonthlyUploadLock();
+      }
     };
   }
 
