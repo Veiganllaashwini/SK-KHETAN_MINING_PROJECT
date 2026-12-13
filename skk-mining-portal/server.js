@@ -127,14 +127,14 @@ app.get('/api/config', (req, res) => {
 
 /* ---------------- state (everything a dashboard needs, filtered by role) ---------------- */
 const rowUpload = r => ({ id: r.id, by: r.by_name, byId: r.by_id, byRole: r.by_role, dept: r.dept, type: r.type, site: r.site, date: r.report_date, shift: r.shift,
-  file: r.file_name, hasFile: !!r.stored_name, rows: r.rows, cols: r.cols, at: r.at, stage: r.stage, note: r.note, log: J(r.log, []) });
+  file: r.file_name, hasFile: !!r.stored_name, rows: r.rows, cols: r.cols, at: r.at, stage: r.stage, note: r.note, log: J(r.log, []), preview: J(r.preview, null) });
 const rowLeave = r => ({ id: r.id, by: r.by_name, byId: r.by_id, dept: r.dept, site: r.site, type: r.type, from: r.from_date, to: r.to_date, reason: r.reason, cover: r.cover, stage: r.stage, at: r.at, decidedBy: r.decided_by });
 const rowOT = r => ({ id: r.id, sup: r.sup_id, supName: r.sup_name, site: r.site, emp: r.emp, name: r.name, dept: r.dept, date: r.date, hours: r.hours, reason: r.reason, stage: r.stage, log: J(r.log, []) });
 const rowCh = r => ({ id: r.id, title: r.title, site: r.site, cat: r.cat, detail: r.detail, raisedBy: r.raised_by, raisedId: r.raised_id, raisedRole: r.raised_role, at: r.at, owner: r.owner, due: r.due, instruction: r.instruction, status: r.status, updates: J(r.updates, []) });
 
 app.get('/api/state', auth, (req, res) => {
   const u = req.user, me = u.emp_id;
-  const uploads = db.prepare('SELECT * FROM uploads ORDER BY at DESC LIMIT 2000').all().filter(r => inScope(u, r.site)).map(rowUpload);
+  const uploads = db.prepare('SELECT * FROM uploads ORDER BY at DESC LIMIT 2000').all().filter(r => inScope(u, r.site) && (u.role !== 'depthead' || r.dept === u.dept || r.by_id === me)).map(rowUpload);
   let ot = db.prepare('SELECT * FROM overtime ORDER BY date DESC, id DESC LIMIT 3000').all();
   ot = ot.filter(r => isCEO(u) || (u.role === 'hr' && inScope(u, r.site)) || (u.role === 'pm' && inScope(u, r.site)) || (u.role === 'depthead' && inScope(u, r.site) && r.dept === u.dept) || r.sup_id === me);
   let lv = db.prepare('SELECT * FROM leaves ORDER BY at DESC LIMIT 3000').all();
@@ -517,13 +517,12 @@ app.post('/api/uploads', auth, allow('supervisor'), upload.single('file'), async
   const clientRows = Math.max(0, parseInt(req.body.rows, 10) || 0);
   const cols = rows ? Math.max(...rows.map(r => r.length)) : Math.max(0, parseInt(req.body.cols, 10) || 0);
   const preview = rows ? rows.slice(0, 61) : J(req.body.preview || 'null', null);
-  const ot = type === 'Overtime Sheet';
-  const stage = ot ? ({ supervisor: 'dh', depthead: 'pm', pm: 'hr', hr: 'done' })[u.role] : 'saved';
+  const stage = 'dh';
   const id = nextId('U');
   db.prepare(`INSERT INTO uploads(id,by_id,by_name,by_role,dept,type,site,report_date,shift,file_name,stored_name,rows,cols,at,stage,note,preview,log)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, u.emp_id, u.name, u.role, u.dept, type, site, str(req.body.date, 10) || today(), str(req.body.shift, 40),
     path.basename(f.originalname).slice(0, 150), path.basename(f.path), rows ? rows.length - 1 : clientRows, cols, nowISO(), stage, str(req.body.note, 300),
-    JSON.stringify(preview), JSON.stringify(ot && stage !== 'dh' ? [[u.name, ROLE_LABEL[u.role], nowISO()]] : []));
+    JSON.stringify(preview), JSON.stringify([[u.name, ROLE_LABEL[u.role], nowISO()]]));
   res.json({ ok: true, id, stage });
 });
 app.get('/api/uploads/:id', auth, (req, res) => {
@@ -569,7 +568,8 @@ app.post('/api/act', auth, allow('depthead', 'pm', 'hr', 'ceo'), (req, res) => {
   if (!table) return bad(res, 'Unknown item.');
   const r = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(str(id, 30));
   if (!r) return bad(res, 'Item not found.', 404);
-  if (kind === 'U' && r.type !== 'Overtime Sheet') return bad(res, 'Only overtime sheets need verification.');
+  if (kind === 'U' && !['dh','pm'].includes(u.role)) return bad(res, 'Only Department Heads and Project Managers can approve reports.');
+  if (kind === 'U' && !['dh','pm'].includes(r.stage)) return bad(res, 'This report is not waiting for approval.');
   if (kind === 'L') {
     if (r.by_id === u.emp_id) return bad(res, 'You cannot approve your own leave.');
     if (r.stage !== leaveKeyOf(u)) return bad(res, r.stage === 'ceo' ? 'Only the CEO approves leave of department heads.' : 'This leave request is not waiting for you.');
@@ -672,6 +672,9 @@ app.post('/api/users/:id', auth, allow('hr', 'ceo'), (req, res) => {
   }
   const o = cleanUser(req.body, false);
   if (!o.name || !ROLES.includes(o.role) || !o.sites.length) return bad(res, 'Name, role and at least one site are needed.');
+   if (['supervisor','pm'].includes(o.role) && o.sites.length !== 1) return bad(res, `${o.role === 'pm' ? 'Project Managers' : 'Supervisors'} must be assigned to exactly one site.`);
+   if (o.role === 'hr' && o.sites.length !== 1 && o.sites.length !== sites().length) return bad(res, 'HR must be assigned to one site or all sites.');
+   if (o.role === 'depthead' && !o.dept) return bad(res, 'Choose a department for the Department Head.');
   if (o.role === 'ceo' && req.user.role !== 'ceo') return bad(res, 'Pick a valid role.');
   if (outsideMySites(req.user, o.sites)) return bad(res, 'You can only give access to your own site.', 403);
   if (t.emp_id === req.user.emp_id && (o.role !== t.role || JSON.stringify(o.sites) !== t.site_ids)) return bad(res, 'You cannot change your own level or sites. Ask Head Office HR or the CEO.');
