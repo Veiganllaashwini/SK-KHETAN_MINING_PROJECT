@@ -1201,24 +1201,17 @@ function bindView() {
     finally { const b=$('#workbookSave'); if(b){b.disabled=false;b.textContent='Save changes';} }
   };
 
-  // Spreadsheet navigation: Enter and arrow keys move to the next editable cell.
+  // Enter and Page Down move to the next editable cell; Page Up moves back.
+  // Use the rendered editable-cell order so merged cells and locked/formula cells are skipped.
   document.querySelectorAll('[data-workbook-cell]').forEach(input => {
     input.addEventListener('keydown', e => {
-      if (!['Enter','ArrowDown','ArrowUp'].includes(e.key)) return;
+      if (!['Enter','PageDown','PageUp','ArrowDown','ArrowUp'].includes(e.key)) return;
       e.preventDefault();
-      const m=input.dataset.workbookCell.match(/^([A-Z]+)(\\d+)$/);
-      if(!m) return;
-      const col=m[1], row=Number(m[2]), direction=e.key==='ArrowUp'?-1:1;
-      const all=[...document.querySelectorAll('[data-workbook-cell]')];
-      let target=null;
-      for(let r=row+direction;r>=1;r+=direction){
-        target=all.find(x=>x.dataset.workbookCell===col+r);
-        if(target) break;
-      }
-      if(!target && e.key==='Enter'){
-        const idx=all.indexOf(input); target=all[idx+1]||null;
-      }
-      if(target){target.focus();target.select();}
+      const all = [...document.querySelectorAll('[data-workbook-cell]')];
+      const index = all.indexOf(input);
+      const backwards = e.key === 'PageUp' || e.key === 'ArrowUp';
+      const target = all[index + (backwards ? -1 : 1)];
+      if (target) { target.focus(); target.select(); }
     });
   });
   if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonthsLoaded && !S.workbookMonthsLoading) {
