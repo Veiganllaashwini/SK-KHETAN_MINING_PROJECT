@@ -457,8 +457,9 @@ function vDailyEntry() {
   const cellCss = (cell, ri, ci) => {
     const st = cell.style || {}, parts = [], fill = st.fill || '';
     if (fill) parts.push('background:'+fill);
-    // Keep uploaded Excel fills; use readable dark text on the pale source colors.
-    parts.push('color:'+(sheet.name==='Sheet1' ? '#263445' : (st.fontColor || '#263445')));
+    // Keep original Sheet1 fills and choose contrasting text for dark versus pale cells.
+    const fh=fill.match(/#([0-9a-f]{6})/i); let sheet1Text='#263445'; if(fh){const n=parseInt(fh[1],16),r=n>>16,g=(n>>8)&255,b=n&255,lum=(0.2126*r+0.7152*g+0.0722*b)/255; sheet1Text=lum<0.48?'#FFFFFF':'#263445';}
+    parts.push('color:'+(sheet.name==='Sheet1' ? sheet1Text : (st.fontColor || '#263445')));
     if (st.bold) parts.push('font-weight:700');
     if (st.italic) parts.push('font-style:italic');
     if (st.fontSize) parts.push('font-size:'+Math.min(18,st.fontSize)+'px');
