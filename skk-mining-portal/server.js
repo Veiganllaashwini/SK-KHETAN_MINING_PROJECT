@@ -471,8 +471,8 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
   const month = str(req.params.month, 7), template = dailyTemplate(month), edits = req.body && req.body.edits;
   if (!template) return bad(res, 'Monthly workbook not found.', 404);
   const lockToken = str(req.body && req.body.lockToken, 100), nowIso = new Date().toISOString();
-  const lock = db.prepare('SELECT emp_id, lock_token, expires_at FROM monthly_workbook_locks WHERE report_month = ?').get(month);
-  if (!lockToken || !lock || lock.emp_id !== req.user.emp_id || lock.lock_token !== lockToken || lock.expires_at <= nowIso) return bad(res, 'This workbook is currently locked by another supervisor or your editing access expired. Reload to view the latest version.', 423);
+  const lock = db.prepare('SELECT emp_id, lock_token, session_token, expires_at FROM monthly_workbook_locks WHERE report_month = ?').get(month);
+  if (!lockToken || !lock || lock.emp_id !== req.user.emp_id || lock.session_token !== req.token || lock.lock_token !== lockToken || lock.expires_at <= nowIso) return bad(res, 'This workbook is currently locked by another supervisor or your editing access expired. Reload to view the latest version.', 423);
   if (!Array.isArray(edits) || !edits.length || edits.length > 500) return bad(res, 'Submit between 1 and 500 cell changes.');
   const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
@@ -494,7 +494,7 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
     const stillOwner = db.prepare('SELECT 1 FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND session_token = ? AND lock_token = ? AND expires_at > ?').get(month, req.user.emp_id, req.token, lockToken, new Date().toISOString());
     if (!stillOwner) return bad(res, 'Your editing access expired before the changes could be saved. Reload the workbook.', 423);
     await wb.xlsx.writeFile(p);
-    db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND lock_token = ?').run(month, req.user.emp_id, lockToken);
+    db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND session_token = ? AND lock_token = ?').run(month, req.user.emp_id, req.token, lockToken);
     res.json({ ok: true, updated: edits.length, lockReleased: true, message: 'Changes saved. The latest workbook is now available for the next supervisor to edit.' });
   } catch (e) { console.error('Workbook cell update failed:', e); return bad(res, 'Could not save workbook changes.'); }
 });
