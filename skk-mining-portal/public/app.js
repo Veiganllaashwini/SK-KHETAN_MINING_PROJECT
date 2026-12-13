@@ -447,7 +447,7 @@ function vDailyEntry() {
   const colIndex = letters => [...letters].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)-1;
   const mergeStarts = new Map(), mergeCovered = new Set();
   (sheet.merges || []).forEach(range => {
-    const m=range.match(/^([A-Z]+)(\\d+):([A-Z]+)(\\d+)$/); if(!m) return;
+    const m=range.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/); if(!m) return;
     const c1=colIndex(m[1]), r1=Number(m[2])-1, c2=colIndex(m[3]), r2=Number(m[4])-1;
     mergeStarts.set(r1+','+c1,{colSpan:c2-c1+1,rowSpan:r2-r1+1});
     for(let r=r1;r<=r2;r++) for(let c=c1;c<=c2;c++) if(r!==r1||c!==c1) mergeCovered.add(r+','+c);
@@ -481,10 +481,10 @@ function vDailyEntry() {
         if(p!==null){ const bg=p<0.2?'#B91C1C':p<0.4?'#F4B4B4':p<0.6?'#FFFFFF':p<0.8?'#B7E1C1':'#23834A'; const fg=p<0.2||p>=0.8?'#FFFFFF':p<0.4?'#7F1D1D':p>=0.6?'#14532D':'#263445'; parts.push('background:'+bg+';color:'+fg+';font-weight:600'); }
       }
       if (typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
-      if (typeof cell.value === 'string' && /Monthly\\s*Target/i.test(cell.value)) parts.push('font-weight:700;color:#24364B');
-      if (typeof cell.value === 'string' && /\\b\\d{1,2}(st|nd|rd|th)\\b.*20\\d{2}/i.test(cell.value)) parts.push('font-weight:700;background:#E8EFF7;color:#24364B');
+      if (typeof cell.value === 'string' && /Monthly\s*Target/i.test(cell.value)) parts.push('font-weight:700;color:#24364B');
+      if (typeof cell.value === 'string' && /\b\d{1,2}(st|nd|rd|th)\b.*20\d{2}/i.test(cell.value)) parts.push('font-weight:700;background:#E8EFF7;color:#24364B');
     }
-    if (sheet.name === 'Sheet1' && ci >= 3 && typeof cell.value === 'string' && /^2026-09-\\d{2}$/.test(cell.value)) parts.push('font-weight:700;background:#A8D08D;color:#263445');
+    if (sheet.name === 'Sheet1' && ci >= 3 && typeof cell.value === 'string' && /^2026-09-\d{2}$/.test(cell.value)) parts.push('font-weight:700;background:#A8D08D;color:#263445');
     if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
     return parts.join(';');
   };
@@ -1074,7 +1074,7 @@ function bindView() {
   if (workbookSave) workbookSave.onclick = async () => {
     const edits = [...document.querySelectorAll('[data-workbook-cell]')].filter(input => input.value !== input.dataset.original).map(input => {
       const raw = input.value.trim();
-      return { address: input.dataset.workbookCell, value: raw === '' ? null : (/^-?(?:\\d+\\.?\\d*|\\.\\d+)$/.test(raw) ? Number(raw) : raw) };
+      return { address: input.dataset.workbookCell, value: raw === '' ? null : (/^-?(?:\d+\\.?\d*|\\.\d+)$/.test(raw) ? Number(raw) : raw) };
     });
     if (!edits.length) { const m=$('#workbookMessage'); if(m)m.textContent='No cell changes to save.'; return; }
     workbookSave.disabled = true; workbookSave.textContent = 'Saving…';
