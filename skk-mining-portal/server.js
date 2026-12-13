@@ -387,7 +387,7 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
     }
     recalculateProductionWorkbook(wb);
     await wb.xlsx.writeFile(p);
-    res.json({ ok: true, updated: edits.length, message: 'Sheet1 changes saved. Excel will recalculate the linked analysis formulas when the workbook is opened.' });
+    res.json({ ok: true, updated: edits.length, message: 'Sheet1 changes saved. Total, Balance and monthly analysis calculations have been refreshed.' });
   } catch (e) { console.error('Workbook cell update failed:', e); return bad(res, 'Could not save workbook changes.'); }
 });
 
