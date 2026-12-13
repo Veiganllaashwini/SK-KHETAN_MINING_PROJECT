@@ -341,3 +341,7 @@ td.r,th.r{text-align:right}
 .workbook-table .workbook-cell input{font-size:12px;line-height:1.35}
 .workbook-table .workbook-cell.workbook-sticky{border-right:1px solid #aab7c4}
 .workbook-table .workbook-rownum{background:#eef2f6}
+
+/* Keep workbook grid lines subtle; the source's thicker category outlines are capped. */
+.workbook-table td,.workbook-table th{border-color:#C8D1D9}
+.workbook-table .workbook-cell{box-shadow:none}
