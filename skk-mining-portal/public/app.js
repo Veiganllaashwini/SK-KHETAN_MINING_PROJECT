@@ -516,12 +516,12 @@ function vDailyEntry() {
     ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.name==='September' && row.every(x=>x.value===''||x.value==null) ? 9 : (sheet.rowHeights?.[ri] || 22)}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
       if (mergeCovered.has(ri+','+ci)) return '';
       const merge=mergeStarts.get(ri+','+ci);
-      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), pending=(data.pendingChanges||[]).find(x=>x.address===cell.address), editable=sheet.name==='Sheet1'&&cell.editable&&!!lock.canEdit&&!pending;
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), pending=(data.pendingChanges||[]).find(x=>x.address===cell.address&&x.status==='pending'), returned=(data.pendingChanges||[]).find(x=>x.address===cell.address&&x.status==='returned'), editable=sheet.name==='Sheet1'&&cell.editable&&!!lock.canEdit&&!pending;
       const width=sheet.widths?.[ci] || 110, span=merge?.colSpan||1, rowspan=merge?.rowSpan||1, totalWidth=Array.from({length:span},(_,n)=>sheet.widths?.[ci+n]||110).reduce((x,y)=>x+y,0), sticky=sheet.name==='Sheet1'&&ci<3;
       const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
       const style=`width:${totalWidth}px;min-width:${totalWidth}px;max-width:${totalWidth}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
       const inputStyle=`width:100%;height:100%;box-sizing:border-box;border:0;padding:6px 8px;background:transparent;color:inherit;font:inherit;text-align:inherit;white-space:inherit;`;
-      return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:pending?'Pending approval by '+pending.byName+' ('+pending.site+')':''}" style="${inputStyle}"></td>`;
+      return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:pending?'Pending approval by '+pending.byName+' ('+pending.site+')':returned?'Returned by Department Head: '+(returned.decisionNote||'Please correct and resubmit.'):''}" style="${inputStyle}"></td>`;
     }).join('')}</tr>`).join('')}
     </tbody></table></div>
     <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'&&lock.canEdit?'<button class="btn primary" id="workbookSave">Save changes &amp; release editing</button><button class="btn" id="workbookFinish">Finish editing</button>':(sheet.name==='Sheet1'&&!lock.locked?'<button class="btn primary" id="workbookEdit">Start editing</button>':'')}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
@@ -568,7 +568,7 @@ async function refreshWorkbookLock() {
     // visible cells as soon as another supervisor saves, without a manual reload.
     if (!S.workbookLock?.token) {
       const latestWorkbook = await api('GET', url);
-      if (latestWorkbook.updatedAt !== S.workbookData.updatedAt) {
+      if (latestWorkbook.updatedAt !== S.workbookData.updatedAt || JSON.stringify(latestWorkbook.pendingChanges||[]) !== JSON.stringify(S.workbookData.pendingChanges||[])) {
         S.workbookData = latestWorkbook;
         render();
       }
