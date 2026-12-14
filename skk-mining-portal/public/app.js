@@ -773,7 +773,7 @@ async function loadMonthlyApprovalQueue() {
     S.monthlyApprovalQueue=data;
     const changes=data.changes||[];
     host.innerHTML=`<div class="card-h"><h3>Monthly Production Workbook — cell approvals</h3><span class="sub">${changes.length} pending cell change(s)</span></div>
-      <div class="route-note">You can view each complete shared workbook. You can approve or return only changes from your department and assigned sites.</div>
+      <div class="route-note">You can review changes submitted by any department's Supervisors at your assigned site. Approval sends each change to the site's Project Manager for final approval.</div>
       <div class="chips" style="margin:10px 0">${(data.months||[]).map(m=>`<button class="chip" data-monthly-view="${esc(m.report_month)}">View ${esc(m.month_name)} ${esc(m.report_month.slice(0,4))}</button>`).join('')}</div>
       ${changes.length?`<div class="tbl-wrap"><table><thead><tr><th>Month</th><th>Cell</th><th>Supervisor</th><th>Site</th><th>Department</th><th>Previous</th><th>Proposed</th><th>Submitted</th><th>Decision</th></tr></thead><tbody>
       ${changes.map(x=>{const val=v=>{try{return JSON.parse(v);}catch(_){return v;}};return `<tr><td>${esc(x.month)}</td><td><b>${esc(x.address)}</b></td><td>${esc(x.byName)}<br><span class="sub">${esc(x.byId)}</span></td><td>${esc(x.site)}</td><td>${esc(x.dept)}</td><td>${esc(val(x.oldValue)??'')}</td><td><b>${esc(val(x.newValue)??'')}</b></td><td>${fmtDT(x.createdAt)}</td><td><button class="btn sm primary" data-monthly-decision="approve:${esc(x.id)}">Approve</button> <button class="btn sm" data-monthly-decision="return:${esc(x.id)}">Return</button></td></tr>`;}).join('')}
@@ -791,6 +791,29 @@ function bindMonthlyApprovalActions(host) {
     try { await api('POST',`/api/monthly-approvals/${encodeURIComponent(id)}`,{decision,note:note||''}); await loadMonthlyApprovalQueue(); await refresh(); }
     catch(e){b.disabled=false;toast(e.message);}
   });
+}
+async function loadMonthlyPMApprovalQueue() {
+  const host=$('#monthlyPMApprovalSection');
+  if(!host || me().role!=='pm') return;
+  try {
+    const data=await api('GET','/api/monthly-pm-approvals');
+    const changes=data.changes||[];
+    host.innerHTML=`<div class="card-h"><h3>Monthly Production Workbook — final approvals</h3><span class="sub">${changes.length} change(s) awaiting your decision</span></div>
+      <div class="route-note">These changes have been approved by a Department Head at your site. Your approval applies the values to the shared workbook; returning sends them back to the Supervisor.</div>
+      <div class="chips" style="margin:10px 0">${(data.months||[]).map(m=>`<button class="chip" data-monthly-view="${esc(m.report_month)}">View ${esc(m.month_name)} ${esc(m.report_month.slice(0,4))}</button>`).join('')}</div>
+      ${changes.length?`<div class="tbl-wrap"><table><thead><tr><th>Month</th><th>Cell</th><th>Supervisor</th><th>Department</th><th>Previous</th><th>Proposed</th><th>DH approved</th><th>Decision</th></tr></thead><tbody>
+      ${changes.map(x=>{const val=v=>{try{return JSON.parse(v);}catch(_){return v;}};return `<tr><td>${esc(x.month)}</td><td><b>${esc(x.address)}</b></td><td>${esc(x.byName)}<br><span class="sub">${esc(x.byId)}</span></td><td>${esc(x.dept)}</td><td>${esc(val(x.oldValue)??'')}</td><td><b>${esc(val(x.newValue)??'')}</b></td><td>${esc(x.dhName||'Department Head')}<br><span class="sub">${fmtDT(x.dhAt)}</span></td><td><button class="btn sm primary" data-monthly-pm-decision="approve:${esc(x.id)}">Final approve</button> <button class="btn sm" data-monthly-pm-decision="return:${esc(x.id)}">Return</button></td></tr>`;}).join('')}
+      </tbody></table></div>`:'<div class="empty">No monthly workbook changes are waiting for your final approval.</div>'}`;
+    host.querySelectorAll('[data-monthly-view]').forEach(b=>b.onclick=()=>openMonthlyApprovalWorkbook(b.dataset.monthlyView));
+    host.querySelectorAll('[data-monthly-pm-decision]').forEach(b=>b.onclick=async()=>{
+      const [decision,id]=b.dataset.monthlyPmDecision.split(':');
+      const note=decision==='return'?prompt('Reason for returning this cell change to the Supervisor:'):'';
+      if(decision==='return' && (note===null || !note.trim())) return;
+      b.disabled=true;
+      try { await api('POST',`/api/monthly-pm-approvals/${encodeURIComponent(id)}`,{decision,note:note||''}); await loadMonthlyPMApprovalQueue(); await refresh(); }
+      catch(e){b.disabled=false;toast(e.message);}
+    });
+  } catch(e) { host.innerHTML='<div class="card-h"><h3>Monthly Production Workbook — final approvals</h3></div><div class="err">'+esc(e.message)+'</div>'; }
 }
 async function openMonthlyApprovalWorkbook(month) {
   try {
@@ -874,6 +897,7 @@ function vPMDash() {
   </div>
   ${sel ? `<div class="card"><div class="card-h"><h3>${ic('chart')}Daily output vs plan</h3><div class="seg">${lines.map((l, i) => `<button data-pmline="${i}" class="${i === S.pmLine ? 'on' : ''}">${esc(l.name.replace('Exploration', 'Expl.').replace(' & Transportation', ''))}</button>`).join('')}</div></div>${dailyChart(sel)}</div>
   <div class="grid g3">${lines.map(lineCard).join('')}</div>` : ''}
+  <div class="card" id="monthlyPMApprovalSection"><div class="card-h"><h3>Monthly Production Workbook — final approvals</h3><div class="sub">Loading changes approved by the Department Heads…</div></div></div>
   <div class="card"><div class="card-h"><h3>${ic('scorecard')}My sites today</h3></div>${scoreTable(u.sites.map(i => SD[i]))}</div>
   <div class="card"><div class="card-h"><h3>${ic('challenges')}My challenges</h3><button class="btn sm primary" data-nav="challenges">Raise a challenge</button></div>${chTable(myCh.slice(0, 4))}</div>`;
 }
@@ -1234,6 +1258,7 @@ function startTV() {
 /* ---------- bindings ---------- */
 function bindView() {
   if (me().role === 'depthead' && S.view === 'approvals') loadMonthlyApprovalQueue();
+  if (me().role === 'pm' && S.view === 'dashboard') loadMonthlyPMApprovalQueue();
   const c = $('#content');
   const on = (sel, fn) => c.querySelectorAll(sel).forEach(b => b.onclick = () => fn(b));
   on('[data-view-upload]', b => openUpload(b.dataset.viewUpload));
