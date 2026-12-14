@@ -516,12 +516,12 @@ function vDailyEntry() {
     ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.name==='September' && row.every(x=>x.value===''||x.value==null) ? 9 : (sheet.rowHeights?.[ri] || 22)}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
       if (mergeCovered.has(ri+','+ci)) return '';
       const merge=mergeStarts.get(ri+','+ci);
-      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable&&!!lock.canEdit;
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), pending=(data.pendingChanges||[]).find(x=>x.address===cell.address), editable=sheet.name==='Sheet1'&&cell.editable&&!!lock.canEdit&&!pending;
       const width=sheet.widths?.[ci] || 110, span=merge?.colSpan||1, rowspan=merge?.rowSpan||1, totalWidth=Array.from({length:span},(_,n)=>sheet.widths?.[ci+n]||110).reduce((x,y)=>x+y,0), sticky=sheet.name==='Sheet1'&&ci<3;
       const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
       const style=`width:${totalWidth}px;min-width:${totalWidth}px;max-width:${totalWidth}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
       const inputStyle=`width:100%;height:100%;box-sizing:border-box;border:0;padding:6px 8px;background:transparent;color:inherit;font:inherit;text-align:inherit;white-space:inherit;`;
-      return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="${inputStyle}"></td>`;
+      return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:pending?'Pending approval by '+pending.byName+' ('+pending.site+')':''}" style="${inputStyle}"></td>`;
     }).join('')}</tr>`).join('')}
     </tbody></table></div>
     <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'&&lock.canEdit?'<button class="btn primary" id="workbookSave">Save changes &amp; release editing</button><button class="btn" id="workbookFinish">Finish editing</button>':(sheet.name==='Sheet1'&&!lock.locked?'<button class="btn primary" id="workbookEdit">Start editing</button>':'')}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
@@ -756,10 +756,53 @@ function vApprovals() {
   return `<div class="grid g3">${stat('overtime', q.ot.length ? 'w' : 'g', `Overtime entries to ${verb}`, q.ot.length, q.ot.length ? fmtN(q.ot.reduce((a, x) => a + x.hours, 0)) + ' hrs' : '')}${stat('upload', q.up.length ? 'w' : 'g', `Overtime sheets to ${verb}`, q.up.length, '')}${stat('leave', q.lv.length ? 'w' : 'g', 'Leave requests', q.lv.length, '')}</div>
   <div class="route-note">Only overtime needs verification: ${r === 'depthead' ? `you verify overtime for <b>${esc(me().dept)}</b> staff` : r === 'pm' ? 'you verify after the Department Head' : 'you accept after the Department Head and Project Manager verify'}. All other Excel reports are saved without approval.</div>
   <div class="card"><div class="card-h"><h3>${ic('upload')}Excel reports waiting for your approval</h3><span class="sub">${r === 'depthead' ? 'Your department · your assigned sites' : 'All departments · your single assigned site'}</span></div>${uploadsTable(q.reports, { by: 1, act: 1, reportAct: 1 })}</div>
+  ${r === 'depthead' ? '<div class="card" id="monthlyApprovalSection"><div class="card-h"><h3>Monthly Production Workbook — cell approvals</h3></div><div class="sub">Loading pending cell changes…</div></div>' : ''}
   <div class="card"><div class="card-h"><h3>${ic('overtime')}Overtime waiting for you</h3></div>${otTable(q.ot, true)}</div>
   ${q.up.length ? `<div class="card"><div class="card-h"><h3>${ic('upload')}Overtime sheets waiting for you</h3></div>${uploadsTable(q.up, { by: 1, act: 1 })}</div>` : ''}
   ${r === 'depthead' || q.lv.length || isHO(me()) ? `<div class="card"><div class="card-h"><h3>${ic('leave')}${r === 'depthead' ? `Leave requests from ${esc(me().dept)} supervisors` : 'Leave requests from Site HR'}</h3></div>${leaveTable(q.lv, true)}</div>` : ''}
   ${r === 'hr' ? `<div class="card"><div class="card-h"><h3>Overtime accepted</h3><span class="sub num">${fmtN(d.ot.filter(x => x.stage === 'done').reduce((a, x) => a + x.hours, 0))} hrs</span></div>${otTable(d.ot.filter(x => x.stage === 'done'))}</div>` : ''}`;
+}
+
+
+/* ---------- MONTHLY WORKBOOK APPROVALS (DEPARTMENT HEAD) ---------- */
+async function loadMonthlyApprovalQueue() {
+  const host=$('#monthlyApprovalSection');
+  if(!host || me().role!=='depthead') return;
+  try {
+    const data=await api('GET','/api/monthly-approvals');
+    S.monthlyApprovalQueue=data;
+    const changes=data.changes||[];
+    host.innerHTML=`<div class="card-h"><h3>Monthly Production Workbook — cell approvals</h3><span class="sub">${changes.length} pending cell change(s)</span></div>
+      <div class="route-note">You can view each complete shared workbook. You can approve or return only changes from your department and assigned sites.</div>
+      <div class="chips" style="margin:10px 0">${(data.months||[]).map(m=>`<button class="chip" data-monthly-view="${esc(m.report_month)}">View ${esc(m.month_name)} ${esc(m.report_month.slice(0,4))}</button>`).join('')}</div>
+      ${changes.length?`<div class="tbl-wrap"><table><thead><tr><th>Month</th><th>Cell</th><th>Supervisor</th><th>Site</th><th>Department</th><th>Previous</th><th>Proposed</th><th>Submitted</th><th>Decision</th></tr></thead><tbody>
+      ${changes.map(x=>{const val=v=>{try{return JSON.parse(v);}catch(_){return v;}};return `<tr><td>${esc(x.month)}</td><td><b>${esc(x.address)}</b></td><td>${esc(x.byName)}<br><span class="sub">${esc(x.byId)}</span></td><td>${esc(x.site)}</td><td>${esc(x.dept)}</td><td>${esc(val(x.oldValue)??'')}</td><td><b>${esc(val(x.newValue)??'')}</b></td><td>${fmtDT(x.createdAt)}</td><td><button class="btn sm primary" data-monthly-decision="approve:${esc(x.id)}">Approve</button> <button class="btn sm" data-monthly-decision="return:${esc(x.id)}">Return</button></td></tr>`;}).join('')}
+      </tbody></table></div>`:'<div class="empty">No monthly workbook cell changes are waiting for your approval.</div>'}`;
+    bindMonthlyApprovalActions(host);
+  } catch(e) { host.innerHTML='<div class="card-h"><h3>Monthly Production Workbook — cell approvals</h3></div><div class="err">'+esc(e.message)+'</div>'; }
+}
+function bindMonthlyApprovalActions(host) {
+  host.querySelectorAll('[data-monthly-view]').forEach(b=>b.onclick=()=>openMonthlyApprovalWorkbook(b.dataset.monthlyView));
+  host.querySelectorAll('[data-monthly-decision]').forEach(b=>b.onclick=async()=>{
+    const [decision,id]=b.dataset.monthlyDecision.split(':');
+    const note=decision==='return'?prompt('Reason for returning this cell change to the Supervisor:'): '';
+    if(decision==='return' && (note===null || !note.trim())) return;
+    b.disabled=true;
+    try { await api('POST',`/api/monthly-approvals/${encodeURIComponent(id)}`,{decision,note:note||''}); await loadMonthlyApprovalQueue(); await refresh(); }
+    catch(e){b.disabled=false;toast(e.message);}
+  });
+}
+async function openMonthlyApprovalWorkbook(month) {
+  try {
+    const data=await api('GET',`/api/monthly-workbook/${encodeURIComponent(month)}`);
+    const bg=document.createElement('div');bg.className='modal-bg';
+    const sheets=data.sheets||[];
+    const table=sheet=>`<div class="tbl-wrap" style="max-height:65vh;overflow:auto"><table><tbody>${sheet.rows.map((row,i)=>`<tr><th>${i+1}</th>${row.map(cell=>{const pending=(data.pendingChanges||[]).find(p=>p.address===cell.address);return `<td title="${pending?'Pending approval: '+esc(pending.byName):''}" style="min-width:90px;white-space:pre-wrap;${pending?'background:#FFF0CC;border:2px solid #D97706;':''}">${esc(cell.value&&typeof cell.value==='object'?(cell.value.value??''):cell.value??'')}${pending?'<br><small>Pending · '+esc(pending.byName)+'</small>':''}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div>`;
+    bg.innerHTML=`<div class="modal" style="max-width:95vw;width:1200px"><div class="card-h"><h3>${esc(data.monthName)} ${esc(month)} — complete workbook (read only)</h3><button class="btn sm" data-monthly-close>Close</button></div><div class="chips" style="margin:10px 0">${sheets.map((s,i)=>`<button class="chip ${i===0?'on':''}" data-monthly-sheet="${i}">${esc(s.name)}</button>`).join('')}</div><div id="monthlyWorkbookPreview">${sheets[0]?table(sheets[0]):''}</div><div class="sub" style="margin-top:8px">Highlighted cells have pending changes. Approval decisions are available in the queue.</div></div>`;
+    document.body.appendChild(bg);
+    bg.querySelector('[data-monthly-close]').onclick=()=>bg.remove();
+    bg.querySelectorAll('[data-monthly-sheet]').forEach(b=>b.onclick=()=>{bg.querySelectorAll('[data-monthly-sheet]').forEach(x=>x.classList.toggle('on',x===b));bg.querySelector('#monthlyWorkbookPreview').innerHTML=table(sheets[+b.dataset.monthlySheet]);});
+  } catch(e){toast(e.message);}
 }
 
 /* ---------- DEPT HEAD ---------- */
@@ -1190,6 +1233,7 @@ function startTV() {
 
 /* ---------- bindings ---------- */
 function bindView() {
+  if (me().role === 'depthead' && S.view === 'approvals') loadMonthlyApprovalQueue();
   const c = $('#content');
   const on = (sel, fn) => c.querySelectorAll(sel).forEach(b => b.onclick = () => fn(b));
   on('[data-view-upload]', b => openUpload(b.dataset.viewUpload));
