@@ -1241,20 +1241,39 @@ function bindView() {
     finally { const b=$('#workbookSave'); if(b){b.disabled=false;b.textContent='Save changes';} }
   };
 
-  // Spreadsheet navigation: vertical keys stay in the same column; left/right stay on the row.
-  document.querySelectorAll('[data-workbook-cell]').forEach(input => input.addEventListener('keydown', e => {
-    if (!['Enter','PageDown','PageUp','ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(e.key)) return;
-    const all=[...document.querySelectorAll('[data-workbook-cell]')];
-    const pos=el=>{const m=el.dataset.workbookCell.match(/^([A-Z]+)(\\d+)$/);return m?{row:+m[2],col:[...m[1]].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0)}:null;};
-    const here=pos(input); if(!here)return;
-    const vertical=['Enter','PageDown','PageUp','ArrowDown','ArrowUp'].includes(e.key);
-    const dir=['PageUp','ArrowUp','ArrowLeft'].includes(e.key)?-1:1;
-    const candidates=all.map(el=>({el,p:pos(el)})).filter(x=>x.p&&x.el!==input&&
-      (vertical ? x.p.col===here.col&&(dir>0?x.p.row>here.row:x.p.row<here.row) :
-       x.p.row===here.row&&(dir>0?x.p.col>here.col:x.p.col<here.col)));
-    candidates.sort((a,b)=>vertical?(dir>0?a.p.row-b.p.row:b.p.row-a.p.row):(dir>0?a.p.col-b.p.col:b.p.col-a.p.col));
-    if(candidates[0]){e.preventDefault();candidates[0].el.focus();candidates[0].el.select();}
-  }));
+  // Excel-style navigation. Use a single delegated handler so it also works
+  // after the workbook is re-rendered, and parse real Excel addresses correctly.
+  if (!document.__workbookKeyboardNavigation) {
+    document.addEventListener('keydown', e => {
+      const input = e.target.closest?.('input[data-workbook-cell]');
+      if (!input) return;
+      const key = e.key;
+      if (!['Enter','PageDown','PageUp','ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(key)) return;
+      const address = String(input.dataset.workbookCell || '').replace(/\$/g, '').toUpperCase();
+      const match = address.match(/^([A-Z]+)(\d+)$/);
+      if (!match) return;
+      const colNumber = letters => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+      const current = { row: Number(match[2]), col: colNumber(match[1]) };
+      const vertical = ['Enter','PageDown','PageUp','ArrowDown','ArrowUp'].includes(key);
+      const direction = ['PageUp','ArrowUp','ArrowLeft'].includes(key) ? -1 : 1;
+      const candidates = [...document.querySelectorAll('input[data-workbook-cell]')].map(el => {
+        const m = String(el.dataset.workbookCell || '').replace(/\$/g, '').toUpperCase().match(/^([A-Z]+)(\d+)$/);
+        return m ? { el, row: Number(m[2]), col: colNumber(m[1]) } : null;
+      }).filter(Boolean).filter(item => item.el !== input && (
+        vertical
+          ? item.col === current.col && (direction > 0 ? item.row > current.row : item.row < current.row)
+          : item.row === current.row && (direction > 0 ? item.col > current.col : item.col < current.col)
+      ));
+      candidates.sort((a, b) => vertical
+        ? direction * (a.row - b.row)
+        : direction * (a.col - b.col));
+      if (!candidates.length) return;
+      e.preventDefault();
+      candidates[0].el.focus();
+      candidates[0].el.select();
+    });
+    document.__workbookKeyboardNavigation = true;
+  }
   if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonthsLoaded && !S.workbookMonthsLoading) {
     S.workbookMonthsLoading = true;
     api('GET','/api/monthly-templates').then(rows => {
