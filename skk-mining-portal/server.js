@@ -492,7 +492,7 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor', 'depthead', 'p
     const pendingChanges = db.prepare("SELECT id, cell_address AS address, old_value AS oldValue, new_value AS newValue, by_id AS byId, by_name AS byName, dept, site, status, created_at AS createdAt, decision_note AS decisionNote FROM monthly_cell_changes WHERE report_month=? AND (status IN ('pending','pending_pm') OR (status='returned' AND by_id=?)) ORDER BY created_at DESC LIMIT 500").all(month,req.user.emp_id);
     // Attach the pending lock to each Sheet1 cell in the server response itself.
     // The browser must not rely only on a separate list to decide whether a cell is editable.
-    const pendingByAddress = new Map(pendingChanges.filter(x=>x.status==='pending').map(x=>[String(x.address).toUpperCase(),x]));
+    const pendingByAddress = new Map(pendingChanges.filter(x=>x.status==='pending' || x.status==='pending_pm').map(x=>[String(x.address).toUpperCase(),x]));
     res.json({ month, monthName: template.month_name, updatedAt, pendingChanges,
       sheets: [workbookGrid(main, true, pendingByAddress), workbookGrid(summary, false)] });
   } catch (e) { console.error('Workbook read failed:', e); return bad(res, 'Could not open this monthly workbook.'); }
@@ -555,7 +555,7 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
         let value = edit.value;
         if (!(value === null || value === '' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 500)))
           throw new Error('Cell values must be text, numbers, or blank (maximum 500 characters).');
-        if (db.prepare("SELECT 1 FROM monthly_cell_changes WHERE report_month=? AND sheet_name='Sheet1' AND cell_address=? AND status='pending'").get(month,address))
+        if (db.prepare("SELECT 1 FROM monthly_cell_changes WHERE report_month=? AND sheet_name='Sheet1' AND cell_address=? AND status IN ('pending','pending_pm')").get(month,address))
           throw new Error(`Cell ${address} already has a pending change. Wait for its Department Head to decide.`);
         const serialize = v => JSON.stringify(v === '' ? null : v);
         insert.run(nextId('MC'),month,'Sheet1',address,serialize(workbookCellValue(cell)),serialize(value),req.user.emp_id,req.user.name,req.user.dept,assignedSites[0],nowISO());
@@ -563,7 +563,7 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
       db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month=? AND emp_id=? AND session_token=? AND lock_token=?').run(month,req.user.emp_id,req.token,lockToken);
       db.exec('COMMIT');
     } catch(e) { try { db.exec('ROLLBACK'); } catch(_){} throw e; }
-    res.json({ ok:true, submitted:edits.length, lockReleased:true, message:`${edits.length} cell change(s) submitted for your Department Head's approval. The shared workbook values will update after approval.` });
+    res.json({ ok:true, submitted:edits.length, lockReleased:true, message:`${edits.length} cell change(s) submitted for review by any Department Head at your site, then final approval by the site's Project Manager. The shared workbook values update only after final approval.` });
   } catch (e) {
     console.error('Workbook cell submission failed:', e);
     return bad(res, e.message || 'Could not submit workbook changes.');
