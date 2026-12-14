@@ -524,7 +524,7 @@ function vDailyEntry() {
       return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="${inputStyle}"></td>`;
     }).join('')}</tr>`).join('')}
     </tbody></table></div>
-    <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'&&lock.canEdit?'<button class="btn primary" id="workbookSave">Save changes &amp; release editing</button><button class="btn" id="workbookFinish">Finish editing</button>':(sheet.name==='Sheet1'&&!S.workbookFinishedEditing&&!lock.locked?'<button class="btn primary" id="workbookEdit">Start editing</button>':'')}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
+    <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'&&lock.canEdit?'<button class="btn primary" id="workbookSave">Save changes &amp; release editing</button><button class="btn" id="workbookFinish">Finish editing</button>':(sheet.name==='Sheet1'&&!lock.locked?'<button class="btn primary" id="workbookEdit">Start editing</button>':'')}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
     <div class="sub" id="workbookMessage" style="margin-top:10px" aria-live="polite"></div></div>`;
 }
 async function loadMonthlyWorkbook() {
