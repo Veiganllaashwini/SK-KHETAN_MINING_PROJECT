@@ -107,6 +107,10 @@ app.post('/api/login', (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/logout', auth, (req, res) => {
+  // Release any editor/upload reservations owned by this exact login session
+  // before invalidating the session, so the next supervisor is not blocked.
+  db.prepare('DELETE FROM monthly_workbook_locks WHERE session_token = ?').run(req.token);
+  db.prepare('DELETE FROM monthly_upload_locks WHERE session_token = ?').run(req.token);
   db.prepare('DELETE FROM sessions WHERE token = ?').run(req.token);
   res.clearCookie('skk_session', { path: '/' }); res.json({ ok: true });
 });
