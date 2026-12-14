@@ -488,7 +488,7 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor', 'depthead'), a
     recalculateProductionWorkbook(wb);
     const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
     if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
-    const pendingChanges = db.prepare("SELECT id, cell_address AS address, old_value AS oldValue, new_value AS newValue, by_id AS byId, by_name AS byName, dept, site, created_at AS createdAt FROM monthly_cell_changes WHERE report_month=? AND status='pending' ORDER BY created_at").all(month);
+    const pendingChanges = db.prepare("SELECT id, cell_address AS address, old_value AS oldValue, new_value AS newValue, by_id AS byId, by_name AS byName, dept, site, status, created_at AS createdAt, decision_note AS decisionNote FROM monthly_cell_changes WHERE report_month=? AND (status='pending' OR (status='returned' AND by_id=?)) ORDER BY created_at DESC LIMIT 500").all(month,req.user.emp_id);
     res.json({ month, monthName: template.month_name, updatedAt, pendingChanges, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
   } catch (e) { console.error('Workbook read failed:', e); return bad(res, 'Could not open this monthly workbook.'); }
 });
