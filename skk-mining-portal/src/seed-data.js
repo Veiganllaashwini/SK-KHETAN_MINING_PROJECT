@@ -3,34 +3,1562 @@
 // Start with an empty portal by setting SEED_SAMPLE=false before the first run.
 
 const sites = [
-  { name: 'Zawar Group of Mines, Udaipur', type: 'UG' },
-  { name: 'Kayad Mine, Ajmer', type: 'UG' },
-  { name: 'RD Mines, Dariba', type: 'UG' },
-  { name: 'Kendadih Mine, Jharkhand', type: 'UG' },
-  { name: 'Thandiberi Open Cast', type: 'OC' },
-  { name: 'Amli Open Cast', type: 'OC' },
-  { name: 'Bicholim Mines, Goa', type: 'OC' },
-  { name: 'Umarda Crusher', type: 'CR' },
-  { name: 'Dungarpur Crusher', type: 'CR' }
+  {
+    "name": "RD Mines, Dariba",
+    "type": "UG"
+  },
+  {
+    "name": "Kendadih",
+    "type": "UG"
+  },
+  {
+    "name": "Surface Exploration, Zawar",
+    "type": "UG"
+  },
+  {
+    "name": "Surface Exploration, RD Mines",
+    "type": "UG"
+  },
+  {
+    "name": "UG Exploration, Zawar",
+    "type": "UG"
+  },
+  {
+    "name": "UG Exploration, Kayad",
+    "type": "UG"
+  },
+  {
+    "name": "Thandiberi",
+    "type": "OC"
+  },
+  {
+    "name": "Amli",
+    "type": "OC"
+  },
+  {
+    "name": "Screen",
+    "type": "OC"
+  },
+  {
+    "name": "Bicholim Mines (GOA)",
+    "type": "OC"
+  },
+  {
+    "name": "Umarda",
+    "type": "CR"
+  },
+  {
+    "name": "Pali",
+    "type": "CR"
+  },
+  {
+    "name": "Dungarpur",
+    "type": "CR"
+  },
+  {
+    "name": "Bulkers Movement",
+    "type": "OC"
+  },
+  {
+    "name": "Trailors Movement",
+    "type": "OC"
+  },
+  {
+    "name": "Zawar Consolidation & Transportation",
+    "type": "UG"
+  },
+  {
+    "name": "Ore Loading, Kayad",
+    "type": "UG"
+  }
 ];
 const ALL = sites.map((_, i) => i);
 
 const users = [
-  { id: 'CEO-0001', name: 'Mayank Khetan', role: 'ceo', title: 'Chief Executive Officer', dept: 'Corporate Office, Udaipur', sites: ALL, reportsTo: 'Board of Directors', joined: '' },
-  { id: 'HR-3002', name: 'Neha Agarwal', role: 'hr', title: 'HR Manager — Head Office', dept: 'Human Resources', sites: ALL, reportsTo: 'Mayank Khetan, CEO', joined: '2021-04-04' },
-  { id: 'HR-3105', name: 'Sunita Rao', role: 'hr', title: 'Site HR — Zawar', dept: 'Human Resources', sites: [0], reportsTo: 'Neha Agarwal, HR Manager — Head Office', joined: '2022-02-01' },
-  { id: 'PM-0507', name: 'Vikram Rathore', role: 'pm', title: 'Project Manager', dept: 'HZL Projects', sites: [0, 1], reportsTo: 'Mayank Khetan, CEO', joined: '2017-01-11' },
-  { id: 'DH-2031', name: 'Anil Joshi', role: 'depthead', title: 'Head — Mining Operations', dept: 'Mining Operations', sites: [0], reportsTo: 'Vikram Rathore, Project Manager', joined: '2019-06-02' },
-  { id: 'DH-2045', name: 'Kiran Desai', role: 'depthead', title: 'Head — Mechanical', dept: 'Mechanical', sites: [0], reportsTo: 'Vikram Rathore, Project Manager', joined: '2020-08-19' },
-  { id: 'SUP-10482', name: 'Rahul Sharma', role: 'supervisor', title: 'Site Supervisor — UG Stoping', dept: 'Mining Operations', sites: [0], reportsTo: 'Anil Joshi, Head — Mining Operations', joined: '2024-03-15' },
-  { id: 'SUP-10511', name: 'Suresh Patel', role: 'supervisor', title: 'Site Supervisor — Development', dept: 'Mining Operations', sites: [0], reportsTo: 'Anil Joshi, Head — Mining Operations', joined: '2022-07-01' },
-  { id: 'SUP-10519', name: 'Pooja Singh', role: 'supervisor', title: 'Site Supervisor — Ore Transport', dept: 'Mining Operations', sites: [0], reportsTo: 'Anil Joshi, Head — Mining Operations', joined: '2023-01-09' },
-  { id: 'SUP-10560', name: 'Arvind Gupta', role: 'supervisor', title: 'Site Supervisor — Exploration Drilling', dept: 'Mining Operations', sites: [0], reportsTo: 'Anil Joshi, Head — Mining Operations', joined: '2021-11-22' },
-  { id: 'SUP-10547', name: 'Manoj Kumar', role: 'supervisor', title: 'Site Supervisor — LHD & Truck Workshop', dept: 'Mechanical', sites: [0], reportsTo: 'Kiran Desai, Head — Mechanical', joined: '2020-02-14' },
-  { id: 'SUP-10533', name: 'Deepak Meena', role: 'supervisor', title: 'Site Supervisor — Drill Rigs', dept: 'Mechanical', sites: [0], reportsTo: 'Kiran Desai, Head — Mechanical', joined: '2022-09-05' },
-  { id: 'SUP-10601', name: 'Hemant Joshi', role: 'supervisor', title: 'Site Supervisor — Production', dept: 'Mining Operations', sites: [1], reportsTo: 'Vikram Rathore, Project Manager', joined: '2021-07-12' },
-  { id: 'SUP-10655', name: 'Lokesh Jain', role: 'supervisor', title: 'Site Supervisor — Blasting', dept: 'Mining Operations', sites: [2], reportsTo: 'Mayank Khetan, CEO', joined: '2019-10-03' },
-  { id: 'SUP-10702', name: 'Kamal Singh', role: 'supervisor', title: 'Safety Officer', dept: 'Safety', sites: [4], reportsTo: 'Mayank Khetan, CEO', joined: '2023-05-20' }
+  {
+    "id": "CEO-0001",
+    "name": "Aarav Khetan",
+    "role": "ceo",
+    "title": "Chief Executive Officer",
+    "dept": "Corporate Office",
+    "sites": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "reportsTo": "Board of Directors",
+    "joined": ""
+  },
+  {
+    "id": "HR-3001",
+    "name": "Riya Mehta",
+    "role": "hr",
+    "title": "Head Office HR",
+    "dept": "Human Resources",
+    "sites": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2022-04-01"
+  },
+  {
+    "id": "PM-5001",
+    "name": "Aarav Singh",
+    "role": "pm",
+    "title": "Project Manager — RD Mines, Dariba",
+    "dept": "Project Management",
+    "sites": [
+      0
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2001",
+    "name": "Aditya Verma",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      0
+    ],
+    "reportsTo": "Aarav Singh, PM-5001",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10001",
+    "name": "Rahul Mehta",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      0
+    ],
+    "reportsTo": "Aditya Verma, DH-2001",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2002",
+    "name": "Vihaan Joshi",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      0
+    ],
+    "reportsTo": "Aarav Singh, PM-5001",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10002",
+    "name": "Suresh Iyer",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      0
+    ],
+    "reportsTo": "Vihaan Joshi, DH-2002",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2003",
+    "name": "Arjun Nair",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      0
+    ],
+    "reportsTo": "Aarav Singh, PM-5001",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10003",
+    "name": "Pooja Jain",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      0
+    ],
+    "reportsTo": "Arjun Nair, DH-2003",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5002",
+    "name": "Vivaan Rao",
+    "role": "pm",
+    "title": "Project Manager — Kendadih",
+    "dept": "Project Management",
+    "sites": [
+      1
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2004",
+    "name": "Vihaan Joshi",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      1
+    ],
+    "reportsTo": "Vivaan Rao, PM-5002",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10004",
+    "name": "Suresh Iyer",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      1
+    ],
+    "reportsTo": "Vihaan Joshi, DH-2004",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2005",
+    "name": "Arjun Nair",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      1
+    ],
+    "reportsTo": "Vivaan Rao, PM-5002",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10005",
+    "name": "Pooja Jain",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      1
+    ],
+    "reportsTo": "Arjun Nair, DH-2005",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2006",
+    "name": "Sai Das",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      1
+    ],
+    "reportsTo": "Vivaan Rao, PM-5002",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10006",
+    "name": "Arvind Mishra",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      1
+    ],
+    "reportsTo": "Sai Das, DH-2006",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5003",
+    "name": "Aditya Gupta",
+    "role": "pm",
+    "title": "Project Manager — Surface Exploration, Zawar",
+    "dept": "Project Management",
+    "sites": [
+      2
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2007",
+    "name": "Arjun Nair",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      2
+    ],
+    "reportsTo": "Aditya Gupta, PM-5003",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10007",
+    "name": "Pooja Jain",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      2
+    ],
+    "reportsTo": "Arjun Nair, DH-2007",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2008",
+    "name": "Sai Das",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      2
+    ],
+    "reportsTo": "Aditya Gupta, PM-5003",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10008",
+    "name": "Arvind Mishra",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      2
+    ],
+    "reportsTo": "Sai Das, DH-2008",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2009",
+    "name": "Reyansh Mehta",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      2
+    ],
+    "reportsTo": "Aditya Gupta, PM-5003",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10009",
+    "name": "Manoj Kulkarni",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      2
+    ],
+    "reportsTo": "Reyansh Mehta, DH-2009",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5004",
+    "name": "Vihaan Verma",
+    "role": "pm",
+    "title": "Project Manager — Surface Exploration, RD Mines",
+    "dept": "Project Management",
+    "sites": [
+      3
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2010",
+    "name": "Sai Das",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      3
+    ],
+    "reportsTo": "Vihaan Verma, PM-5004",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10010",
+    "name": "Arvind Mishra",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      3
+    ],
+    "reportsTo": "Sai Das, DH-2010",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2011",
+    "name": "Reyansh Mehta",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      3
+    ],
+    "reportsTo": "Vihaan Verma, PM-5004",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10011",
+    "name": "Manoj Kulkarni",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      3
+    ],
+    "reportsTo": "Reyansh Mehta, DH-2011",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2012",
+    "name": "Ayaan Iyer",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      3
+    ],
+    "reportsTo": "Vihaan Verma, PM-5004",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10012",
+    "name": "Deepak Chauhan",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      3
+    ],
+    "reportsTo": "Ayaan Iyer, DH-2012",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5005",
+    "name": "Arjun Joshi",
+    "role": "pm",
+    "title": "Project Manager — UG Exploration, Zawar",
+    "dept": "Project Management",
+    "sites": [
+      4
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2013",
+    "name": "Reyansh Mehta",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      4
+    ],
+    "reportsTo": "Arjun Joshi, PM-5005",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10013",
+    "name": "Manoj Kulkarni",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      4
+    ],
+    "reportsTo": "Reyansh Mehta, DH-2013",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2014",
+    "name": "Ayaan Iyer",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      4
+    ],
+    "reportsTo": "Arjun Joshi, PM-5005",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10014",
+    "name": "Deepak Chauhan",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      4
+    ],
+    "reportsTo": "Ayaan Iyer, DH-2014",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2015",
+    "name": "Krishna Jain",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      4
+    ],
+    "reportsTo": "Arjun Joshi, PM-5005",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10015",
+    "name": "Kiran Sharma",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      4
+    ],
+    "reportsTo": "Krishna Jain, DH-2015",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5006",
+    "name": "Sai Nair",
+    "role": "pm",
+    "title": "Project Manager — UG Exploration, Kayad",
+    "dept": "Project Management",
+    "sites": [
+      5
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2016",
+    "name": "Ayaan Iyer",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      5
+    ],
+    "reportsTo": "Sai Nair, PM-5006",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10016",
+    "name": "Deepak Chauhan",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      5
+    ],
+    "reportsTo": "Ayaan Iyer, DH-2016",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2017",
+    "name": "Krishna Jain",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      5
+    ],
+    "reportsTo": "Sai Nair, PM-5006",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10017",
+    "name": "Kiran Sharma",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      5
+    ],
+    "reportsTo": "Krishna Jain, DH-2017",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2018",
+    "name": "Ishaan Mishra",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      5
+    ],
+    "reportsTo": "Sai Nair, PM-5006",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10018",
+    "name": "Lokesh Reddy",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      5
+    ],
+    "reportsTo": "Ishaan Mishra, DH-2018",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5007",
+    "name": "Reyansh Das",
+    "role": "pm",
+    "title": "Project Manager — Thandiberi",
+    "dept": "Project Management",
+    "sites": [
+      6
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2019",
+    "name": "Krishna Jain",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      6
+    ],
+    "reportsTo": "Reyansh Das, PM-5007",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10019",
+    "name": "Kiran Sharma",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      6
+    ],
+    "reportsTo": "Krishna Jain, DH-2019",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2020",
+    "name": "Ishaan Mishra",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      6
+    ],
+    "reportsTo": "Reyansh Das, PM-5007",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10020",
+    "name": "Lokesh Reddy",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      6
+    ],
+    "reportsTo": "Ishaan Mishra, DH-2020",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2021",
+    "name": "Shaurya Kulkarni",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      6
+    ],
+    "reportsTo": "Reyansh Das, PM-5007",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10021",
+    "name": "Kamal Patel",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      6
+    ],
+    "reportsTo": "Shaurya Kulkarni, DH-2021",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5008",
+    "name": "Ayaan Mehta",
+    "role": "pm",
+    "title": "Project Manager — Amli",
+    "dept": "Project Management",
+    "sites": [
+      7
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2022",
+    "name": "Ishaan Mishra",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      7
+    ],
+    "reportsTo": "Ayaan Mehta, PM-5008",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10022",
+    "name": "Lokesh Reddy",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      7
+    ],
+    "reportsTo": "Ishaan Mishra, DH-2022",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2023",
+    "name": "Shaurya Kulkarni",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      7
+    ],
+    "reportsTo": "Ayaan Mehta, PM-5008",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10023",
+    "name": "Kamal Patel",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      7
+    ],
+    "reportsTo": "Shaurya Kulkarni, DH-2023",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2024",
+    "name": "Atharv Chauhan",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      7
+    ],
+    "reportsTo": "Ayaan Mehta, PM-5008",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10024",
+    "name": "Neha Kumar",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      7
+    ],
+    "reportsTo": "Atharv Chauhan, DH-2024",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5009",
+    "name": "Krishna Iyer",
+    "role": "pm",
+    "title": "Project Manager — Screen",
+    "dept": "Project Management",
+    "sites": [
+      8
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2025",
+    "name": "Shaurya Kulkarni",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      8
+    ],
+    "reportsTo": "Krishna Iyer, PM-5009",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10025",
+    "name": "Kamal Patel",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      8
+    ],
+    "reportsTo": "Shaurya Kulkarni, DH-2025",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2026",
+    "name": "Atharv Chauhan",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      8
+    ],
+    "reportsTo": "Krishna Iyer, PM-5009",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10026",
+    "name": "Neha Kumar",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      8
+    ],
+    "reportsTo": "Atharv Chauhan, DH-2026",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2027",
+    "name": "Dhruv Sharma",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      8
+    ],
+    "reportsTo": "Krishna Iyer, PM-5009",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10027",
+    "name": "Anil Singh",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      8
+    ],
+    "reportsTo": "Dhruv Sharma, DH-2027",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5010",
+    "name": "Ishaan Jain",
+    "role": "pm",
+    "title": "Project Manager — Bicholim Mines (GOA)",
+    "dept": "Project Management",
+    "sites": [
+      9
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2028",
+    "name": "Atharv Chauhan",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      9
+    ],
+    "reportsTo": "Ishaan Jain, PM-5010",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10028",
+    "name": "Neha Kumar",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      9
+    ],
+    "reportsTo": "Atharv Chauhan, DH-2028",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2029",
+    "name": "Dhruv Sharma",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      9
+    ],
+    "reportsTo": "Ishaan Jain, PM-5010",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10029",
+    "name": "Anil Singh",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      9
+    ],
+    "reportsTo": "Dhruv Sharma, DH-2029",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2030",
+    "name": "Kabir Reddy",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      9
+    ],
+    "reportsTo": "Ishaan Jain, PM-5010",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10030",
+    "name": "Priya Rao",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      9
+    ],
+    "reportsTo": "Kabir Reddy, DH-2030",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5011",
+    "name": "Shaurya Mishra",
+    "role": "pm",
+    "title": "Project Manager — Umarda",
+    "dept": "Project Management",
+    "sites": [
+      10
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2031",
+    "name": "Dhruv Sharma",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      10
+    ],
+    "reportsTo": "Shaurya Mishra, PM-5011",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10031",
+    "name": "Anil Singh",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      10
+    ],
+    "reportsTo": "Dhruv Sharma, DH-2031",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2032",
+    "name": "Kabir Reddy",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      10
+    ],
+    "reportsTo": "Shaurya Mishra, PM-5011",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10032",
+    "name": "Priya Rao",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      10
+    ],
+    "reportsTo": "Kabir Reddy, DH-2032",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2033",
+    "name": "Rudra Patel",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      10
+    ],
+    "reportsTo": "Shaurya Mishra, PM-5011",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10033",
+    "name": "Rohan Gupta",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      10
+    ],
+    "reportsTo": "Rudra Patel, DH-2033",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5012",
+    "name": "Atharv Kulkarni",
+    "role": "pm",
+    "title": "Project Manager — Pali",
+    "dept": "Project Management",
+    "sites": [
+      11
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2034",
+    "name": "Kabir Reddy",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      11
+    ],
+    "reportsTo": "Atharv Kulkarni, PM-5012",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10034",
+    "name": "Priya Rao",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      11
+    ],
+    "reportsTo": "Kabir Reddy, DH-2034",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2035",
+    "name": "Rudra Patel",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      11
+    ],
+    "reportsTo": "Atharv Kulkarni, PM-5012",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10035",
+    "name": "Rohan Gupta",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      11
+    ],
+    "reportsTo": "Rudra Patel, DH-2035",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2036",
+    "name": "Anay Kumar",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      11
+    ],
+    "reportsTo": "Atharv Kulkarni, PM-5012",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10036",
+    "name": "Meena Verma",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      11
+    ],
+    "reportsTo": "Anay Kumar, DH-2036",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5013",
+    "name": "Dhruv Chauhan",
+    "role": "pm",
+    "title": "Project Manager — Dungarpur",
+    "dept": "Project Management",
+    "sites": [
+      12
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2037",
+    "name": "Rudra Patel",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      12
+    ],
+    "reportsTo": "Dhruv Chauhan, PM-5013",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10037",
+    "name": "Rohan Gupta",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      12
+    ],
+    "reportsTo": "Rudra Patel, DH-2037",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2038",
+    "name": "Anay Kumar",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      12
+    ],
+    "reportsTo": "Dhruv Chauhan, PM-5013",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10038",
+    "name": "Meena Verma",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      12
+    ],
+    "reportsTo": "Anay Kumar, DH-2038",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2039",
+    "name": "Ritvik Singh",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      12
+    ],
+    "reportsTo": "Dhruv Chauhan, PM-5013",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10039",
+    "name": "Vikram Joshi",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      12
+    ],
+    "reportsTo": "Ritvik Singh, DH-2039",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5014",
+    "name": "Kabir Sharma",
+    "role": "pm",
+    "title": "Project Manager — Bulkers Movement",
+    "dept": "Project Management",
+    "sites": [
+      13
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2040",
+    "name": "Anay Kumar",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      13
+    ],
+    "reportsTo": "Kabir Sharma, PM-5014",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10040",
+    "name": "Meena Verma",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      13
+    ],
+    "reportsTo": "Anay Kumar, DH-2040",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2041",
+    "name": "Ritvik Singh",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      13
+    ],
+    "reportsTo": "Kabir Sharma, PM-5014",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10041",
+    "name": "Vikram Joshi",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      13
+    ],
+    "reportsTo": "Ritvik Singh, DH-2041",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2042",
+    "name": "Aarav Rao",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      13
+    ],
+    "reportsTo": "Kabir Sharma, PM-5014",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10042",
+    "name": "Nitin Nair",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      13
+    ],
+    "reportsTo": "Aarav Rao, DH-2042",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5015",
+    "name": "Rudra Reddy",
+    "role": "pm",
+    "title": "Project Manager — Trailors Movement",
+    "dept": "Project Management",
+    "sites": [
+      14
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2043",
+    "name": "Ritvik Singh",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      14
+    ],
+    "reportsTo": "Rudra Reddy, PM-5015",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10043",
+    "name": "Vikram Joshi",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      14
+    ],
+    "reportsTo": "Ritvik Singh, DH-2043",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2044",
+    "name": "Aarav Rao",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      14
+    ],
+    "reportsTo": "Rudra Reddy, PM-5015",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10044",
+    "name": "Nitin Nair",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      14
+    ],
+    "reportsTo": "Aarav Rao, DH-2044",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2045",
+    "name": "Vivaan Gupta",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      14
+    ],
+    "reportsTo": "Rudra Reddy, PM-5015",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10045",
+    "name": "Divya Das",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      14
+    ],
+    "reportsTo": "Vivaan Gupta, DH-2045",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5016",
+    "name": "Anay Patel",
+    "role": "pm",
+    "title": "Project Manager — Zawar Consolidation & Transportation",
+    "dept": "Project Management",
+    "sites": [
+      15
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2046",
+    "name": "Aarav Rao",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      15
+    ],
+    "reportsTo": "Anay Patel, PM-5016",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10046",
+    "name": "Nitin Nair",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      15
+    ],
+    "reportsTo": "Aarav Rao, DH-2046",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2047",
+    "name": "Vivaan Gupta",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      15
+    ],
+    "reportsTo": "Anay Patel, PM-5016",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10047",
+    "name": "Divya Das",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      15
+    ],
+    "reportsTo": "Vivaan Gupta, DH-2047",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2048",
+    "name": "Aditya Verma",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      15
+    ],
+    "reportsTo": "Anay Patel, PM-5016",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10048",
+    "name": "Rahul Mehta",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      15
+    ],
+    "reportsTo": "Aditya Verma, DH-2048",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "PM-5017",
+    "name": "Ritvik Kumar",
+    "role": "pm",
+    "title": "Project Manager — Ore Loading, Kayad",
+    "dept": "Project Management",
+    "sites": [
+      16
+    ],
+    "reportsTo": "Aarav Khetan, CEO",
+    "joined": "2020-04-01"
+  },
+  {
+    "id": "DH-2049",
+    "name": "Vivaan Gupta",
+    "role": "depthead",
+    "title": "Department Head — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      16
+    ],
+    "reportsTo": "Ritvik Kumar, PM-5017",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10049",
+    "name": "Divya Das",
+    "role": "supervisor",
+    "title": "Site Supervisor — Electrical",
+    "dept": "Electrical",
+    "sites": [
+      16
+    ],
+    "reportsTo": "Vivaan Gupta, DH-2049",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2050",
+    "name": "Aditya Verma",
+    "role": "depthead",
+    "title": "Department Head — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      16
+    ],
+    "reportsTo": "Ritvik Kumar, PM-5017",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10050",
+    "name": "Rahul Mehta",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mechanical",
+    "dept": "Mechanical",
+    "sites": [
+      16
+    ],
+    "reportsTo": "Aditya Verma, DH-2050",
+    "joined": "2023-04-01"
+  },
+  {
+    "id": "DH-2051",
+    "name": "Vihaan Joshi",
+    "role": "depthead",
+    "title": "Department Head — Mining",
+    "dept": "Mining",
+    "sites": [
+      16
+    ],
+    "reportsTo": "Ritvik Kumar, PM-5017",
+    "joined": "2021-04-01"
+  },
+  {
+    "id": "SUP-10051",
+    "name": "Suresh Iyer",
+    "role": "supervisor",
+    "title": "Site Supervisor — Mining",
+    "dept": "Mining",
+    "sites": [
+      16
+    ],
+    "reportsTo": "Vihaan Joshi, DH-2051",
+    "joined": "2023-04-01"
+  }
 ];
 
 // [category, line, uom, isFinancial, target, achieved, pctOfPace, avgPerDay, askingRate, status, siteIndex|null, daily 1..15]
@@ -57,40 +1585,6 @@ const production = {
 };
 
 const Z = sites[0].name;
-const sample = {
-  uploads: [
-    { id: 'U-1041', by: 'Suresh Patel', byId: 'SUP-10511', dept: 'Mining Operations', type: 'Daily Production Report', site: Z, file: 'Zawar_Dev_DPR_27Oct.xlsx', rows: 9, cols: 8, at: '2026-10-27T08:40', stage: 'saved' },
-    { id: 'U-1040', by: 'Manoj Kumar', byId: 'SUP-10547', dept: 'Mechanical', type: 'Equipment Hours & Breakdowns', site: Z, file: 'Zawar_Fleet_26Oct.xlsx', rows: 7, cols: 9, at: '2026-10-26T21:10', stage: 'saved' },
-    { id: 'U-1039', by: 'Deepak Meena', byId: 'SUP-10533', dept: 'Mechanical', type: 'Diesel (HSD) Consumption', site: Z, file: 'Zawar_HSD_26Oct.xlsx', rows: 14, cols: 7, at: '2026-10-26T20:05', stage: 'saved' },
-    { id: 'U-1038', by: 'Rahul Sharma', byId: 'SUP-10482', dept: 'Mining Operations', type: 'Daily Production Report', site: Z, file: 'Zawar_Stoping_DPR_26Oct.xlsx', rows: 12, cols: 8, at: '2026-10-26T20:30', stage: 'saved' },
-    { id: 'U-1037', by: 'Hemant Joshi', byId: 'SUP-10601', dept: 'Mining Operations', type: 'Daily Production Report', site: sites[1].name, file: 'Kayad_DPR_26Oct.xlsx', rows: 10, cols: 8, at: '2026-10-26T19:40', stage: 'saved' },
-    { id: 'U-1036', by: 'Lokesh Jain', byId: 'SUP-10655', dept: 'Mining Operations', type: 'Blasting & Explosives Register', site: sites[2].name, file: 'Dariba_Blast_26Oct.xlsx', rows: 3, cols: 10, at: '2026-10-26T18:15', stage: 'saved' },
-    { id: 'U-1035', by: 'Rahul Sharma', byId: 'SUP-10482', dept: 'Mining Operations', type: 'Overtime Sheet', site: Z, file: 'Zawar_OT_Week43.xlsx', rows: 11, cols: 6, at: '2026-10-25T19:00', stage: 'dh' },
-    { id: 'U-1034', by: 'Kamal Singh', byId: 'SUP-10702', dept: 'Safety', type: 'Safety: Incidents / Near-miss / Toolbox Talk', site: sites[4].name, file: 'Thandiberi_Safety_25Oct.xlsx', rows: 6, cols: 7, at: '2026-10-25T17:30', stage: 'saved' }
-  ],
-  leaves: [
-    { id: 'L-210', by: 'Pooja Singh', byId: 'SUP-10519', dept: 'Mining Operations', site: Z, type: 'Casual Leave', from: '2026-10-29', to: '2026-10-30', reason: 'Family function', stage: 'dh', at: '2026-10-26T09:12' },
-    { id: 'L-209', by: 'Anil Joshi', byId: 'DH-2031', dept: 'Mining Operations', site: Z, type: 'Earned Leave', from: '2026-11-10', to: '2026-11-12', reason: 'Travel to hometown', stage: 'ceo', at: '2026-10-25T16:40' },
-    { id: 'L-207', by: 'Deepak Meena', byId: 'SUP-10533', dept: 'Mechanical', site: Z, type: 'Casual Leave', from: '2026-11-02', to: '2026-11-02', reason: 'Personal work', stage: 'dh', at: '2026-10-26T12:00' },
-    { id: 'L-204', by: 'Rahul Sharma', byId: 'SUP-10482', dept: 'Mining Operations', site: Z, type: 'Sick Leave', from: '2026-10-08', to: '2026-10-09', reason: 'Fever', stage: 'done', at: '2026-10-07T21:00' }
-  ],
-  ot: [
-    { id: 'OT-1', sup: 'SUP-10482', supName: 'Rahul Sharma', site: Z, emp: 'EMP00123', name: 'Ramesh Kumar', dept: 'Mining Operations', date: '2026-10-22', hours: 4.0, reason: 'Mucking at 4L-12 to clear blocked drawpoint', stage: 'hr', log: [['Anil Joshi', 'Dept Head', '2026-10-23T10:05'], ['Vikram Rathore', 'Project Manager', '2026-10-24T09:40']] },
-    { id: 'OT-2', sup: 'SUP-10482', supName: 'Rahul Sharma', site: Z, emp: 'EMP00124', name: 'Naresh Patel', dept: 'Mechanical', date: '2026-10-18', hours: 3.5, reason: 'LHD-02 hose replacement after shift', stage: 'done', log: [['Kiran Desai', 'Dept Head', '2026-10-19T09:00'], ['Vikram Rathore', 'Project Manager', '2026-10-19T17:20'], ['Neha Agarwal', 'HR', '2026-10-20T11:30']] },
-    { id: 'OT-3', sup: 'SUP-10482', supName: 'Rahul Sharma', site: Z, emp: 'EMP00127', name: 'Vikram Singh', dept: 'Electrical', date: '2026-10-25', hours: 5.0, reason: 'Main fan cable fault at 5L', stage: 'dh', log: [] },
-    { id: 'OT-4', sup: 'SUP-10482', supName: 'Rahul Sharma', site: Z, emp: 'EMP00128', name: 'Amit Verma', dept: 'Civil', date: '2026-10-15', hours: 2.5, reason: 'Sump wall repair before monsoon drain', stage: 'done', log: [['Civil Head', 'Dept Head', '2026-10-16T10:00'], ['Vikram Rathore', 'Project Manager', '2026-10-16T15:00'], ['Neha Agarwal', 'HR', '2026-10-17T12:10']] },
-    { id: 'OT-5', sup: 'SUP-10482', supName: 'Rahul Sharma', site: Z, emp: 'EMP00131', name: 'Rohit Yadav', dept: 'Mining Operations', date: '2026-10-26', hours: 6.0, reason: 'Ore pass blockage clearing at 3L', stage: 'dh', log: [] },
-    { id: 'OT-6', sup: 'SUP-10482', supName: 'Rahul Sharma', site: Z, emp: 'EMP00135', name: 'Sanjay Gupta', dept: 'Mechanical', date: '2026-10-26', hours: 4.5, reason: 'Jumbo #2 boom repair to restart drilling', stage: 'dh', log: [] },
-    { id: 'OT-7', sup: 'SUP-10511', supName: 'Suresh Patel', site: Z, emp: 'EMP00142', name: 'Mahesh Rawat', dept: 'Mining Operations', date: '2026-10-24', hours: 3.0, reason: 'Extra development round at 6L drive', stage: 'pm', log: [['Anil Joshi', 'Dept Head', '2026-10-25T09:10']] }
-  ],
-  ch: [
-    { id: 'C-305', title: 'Upload daily production report by 9 PM every day', site: Z, cat: 'Reporting', detail: 'Late DPRs delay the morning Control Tower. Every Zawar supervisor must upload before 9 PM.', raisedBy: 'Mayank Khetan', raisedId: 'CEO-0001', raisedRole: 'ceo', at: '2026-10-26T10:00', owner: 'SUP-10482', due: '2026-10-31', instruction: 'Upload your stoping DPR before 9 PM daily. Confirm here when it is a routine.', status: 'assigned', updates: [] },
-    { id: 'C-304', title: 'Bring site attendance above 90% at all mining sites', site: 'All mining sites', cat: 'Manpower', detail: 'Several sites are below 85% crew attendance this month.', raisedBy: 'Mayank Khetan', raisedId: 'CEO-0001', raisedRole: 'ceo', at: '2026-10-24T11:00', owner: 'HR-3002', due: '2026-11-15', instruction: 'Send site-wise absentee reasons every Monday and propose a fix for the worst three sites.', status: 'progress', updates: [{ at: '2026-10-26T17:00', by: 'Neha Agarwal', text: 'Week 1 absentee report shared. Amli and Kendadih are worst.' }] },
-    { id: 'C-303', title: 'Kayad 5L LHD breakdowns delaying ore loading', site: sites[1].name, cat: 'Equipment', detail: 'Ore Loading, Kayad is At Risk (97% of pace). Two LHDs had 30+ breakdown hours this month; need standby LHD or faster spares.', raisedBy: 'Vikram Rathore', raisedId: 'PM-0507', raisedRole: 'pm', at: '2026-10-27T09:30', owner: null, due: null, instruction: '', status: 'new', updates: [] },
-    { id: 'C-302', title: 'Zawar ore transport fell to 1,502 T on 14 Oct', site: Z, cat: 'Ore Transport', detail: 'Truck availability is down. Plan now needs 4,959 T/day for the rest of the month to reach 1.30 lakh T.', raisedBy: 'Vikram Rathore', raisedId: 'PM-0507', raisedRole: 'pm', at: '2026-10-22T18:20', owner: 'DH-2031', due: '2026-10-31', instruction: 'Restore 4,500+ T/day. Deploy 6 additional tippers and report daily.', status: 'assigned', updates: [] },
-    { id: 'C-301', title: 'UG Exploration Zawar at 68% of pace — drill rigs down', site: Z, cat: 'Production', detail: 'Two of five UG drill rigs under breakdown since 12 Oct. Balance 3,687 m.', raisedBy: 'Vikram Rathore', raisedId: 'PM-0507', raisedRole: 'pm', at: '2026-10-20T16:00', owner: 'DH-2045', due: '2026-11-05', instruction: 'Get both rigs running and arrange one hired rig. Update daily.', status: 'progress', updates: [{ at: '2026-10-24T18:00', by: 'Kiran Desai', text: 'Rig #3 repaired. Spares for rig #5 arriving 29 Oct.' }] },
-    { id: 'C-298', title: 'Replace Kayad 4L dewatering pump', site: sites[1].name, cat: 'Equipment', detail: 'Water accumulating at 4L sump after pump failure.', raisedBy: 'Vikram Rathore', raisedId: 'PM-0507', raisedRole: 'pm', at: '2026-10-10T12:00', owner: 'DH-2045', due: '2026-10-20', instruction: 'Install standby pump within 10 days.', status: 'done', updates: [{ at: '2026-10-18T15:00', by: 'Kiran Desai', text: 'New 75 kW pump installed and running.' }] }
-  ]
-};
+const sample = { uploads: [], leaves: [], ot: [], ch: [] };
 
 module.exports = { sites, users, production, sample };
