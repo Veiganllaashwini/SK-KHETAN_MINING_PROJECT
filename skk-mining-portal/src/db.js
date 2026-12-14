@@ -119,14 +119,22 @@ function seedIfEmpty() {
 // Never touches accounts that already exist, except renaming the old generic HR title.
 function ensureSeedUsers() {
   const pw = process.env.SEED_PASSWORD || 'Skk@2026';
-  const demoIds = ['SUP-10482','DH-2031','DH-2045','PM-0507','HR-3105','HR-3002','CEO-0001'];
-  const remove = db.prepare('DELETE FROM users WHERE emp_id = ?');
-  const removeSessions = db.prepare('DELETE FROM sessions WHERE emp_id = ?');
-  for (const id of demoIds) { removeSessions.run(id); remove.run(id); }
-  // Replace the legacy nine-site list with the 17 approved management locations.
+  const migrationKey = 'migration_17_location_demo_v1';
+  if (!getSetting(migrationKey)) {
+    const demoIds = ['SUP-10482','DH-2031','DH-2045','PM-0507','HR-3105','HR-3002','CEO-0001'];
+    const removeSessions = db.prepare('DELETE FROM sessions WHERE emp_id = ?');
+    const removeUsers = db.prepare('DELETE FROM users WHERE emp_id = ?');
+    for (const id of demoIds) { removeSessions.run(id); removeUsers.run(id); }
+    for (const table of ['uploads','leaves','overtime','challenges']) {
+      const ownerColumn = table === 'uploads' || table === 'leaves' ? 'by_id' : table === 'overtime' ? 'sup_id' : 'raised_id';
+      db.prepare(`DELETE FROM ${table} WHERE ${ownerColumn} IN (${demoIds.map(() => '?').join(',')})`).run(...demoIds);
+    }
+    db.prepare('DELETE FROM monthly_cell_changes WHERE by_id IN (' + demoIds.map(() => '?').join(',') + ')').run(...demoIds);
+    setSetting(migrationKey, true);
+  }
+  // The seed hierarchy is authoritative for this sample-account environment.
   setSetting('sites', seed.sites);
   setSetting('production', seed.production);
-  db.prepare('DELETE FROM monthly_cell_changes WHERE by_id IN (' + demoIds.map(() => '?').join(',') + ')').run(...demoIds);
   let hash = null;
   for (const u of seed.users) {
     if (db.prepare('SELECT 1 FROM users WHERE emp_id = ?').get(u.id)) continue;
@@ -135,13 +143,7 @@ function ensureSeedUsers() {
       .run(u.id, u.name, u.role, u.title, u.dept, JSON.stringify(u.sites), u.reportsTo, u.joined, hash, new Date().toISOString());
     console.log(`Added starting account ${u.id} (${u.title}).`);
   }
-  // Remove legacy demo transactions that refer to deleted demo identities and old sites.
-  for (const table of ['uploads','leaves','overtime','challenges']) {
-    const ownerColumn = table === 'uploads' || table === 'leaves' ? 'by_id' : table === 'overtime' ? 'sup_id' : 'raised_id';
-    db.prepare(`DELETE FROM ${table} WHERE ${ownerColumn} IN (${demoIds.map(() => '?').join(',')})`).run(...demoIds);
-  }
-  db.prepare("DELETE FROM monthly_cell_changes WHERE by_id IN (SELECT emp_id FROM users WHERE emp_id LIKE 'SUP-%' AND emp_id NOT IN (SELECT emp_id FROM users))").run();
-  db.prepare("DELETE FROM sessions WHERE emp_id NOT IN (SELECT emp_id FROM users)").run();
+  db.prepare('DELETE FROM sessions WHERE emp_id NOT IN (SELECT emp_id FROM users)').run();
 }
 
 module.exports = { db, nextId, getSetting, setSetting, seedIfEmpty, ensureSeedUsers, UPLOAD_DIR, DATA_DIR };
