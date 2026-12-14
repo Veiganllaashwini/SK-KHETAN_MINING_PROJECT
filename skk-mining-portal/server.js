@@ -23,6 +23,7 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '200kb' }));
 app.use((req, res, next) => {
   res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' });
+  if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   if (req.method !== 'GET' && req.path.startsWith('/api/')) {             // block cross-site form posts
     const o = req.get('origin');
     if (o && new URL(o).host !== req.get('host')) return res.status(403).json({ error: 'Request blocked.' });
@@ -82,7 +83,7 @@ function auth(req, res, next) {
   if (!s || s.expires_at < new Date().toISOString()) return bad(res, 'Your session has ended. Please sign in again.', 401);
   const u = db.prepare('SELECT * FROM users WHERE emp_id = ? AND active = 1').get(s.emp_id);
   if (!u) return bad(res, 'This account is not active.', 401);
-  req.user = u; req.token = tok; next();
+  req.user = u; req.user._sessionToken = tok; req.token = tok; next();
 }
 const allow = (...roles) => (req, res, next) => roles.includes(req.user.role) ? next() : bad(res, 'Your role cannot do this.', 403);
 
@@ -106,6 +107,10 @@ app.post('/api/login', (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/logout', auth, (req, res) => {
+  // Release any editor/upload reservations owned by this exact login session
+  // before invalidating the session, so the next supervisor is not blocked.
+  db.prepare('DELETE FROM monthly_workbook_locks WHERE session_token = ?').run(req.token);
+  db.prepare('DELETE FROM monthly_upload_locks WHERE session_token = ?').run(req.token);
   db.prepare('DELETE FROM sessions WHERE token = ?').run(req.token);
   res.clearCookie('skk_session', { path: '/' }); res.json({ ok: true });
 });
@@ -127,14 +132,14 @@ app.get('/api/config', (req, res) => {
 
 /* ---------------- state (everything a dashboard needs, filtered by role) ---------------- */
 const rowUpload = r => ({ id: r.id, by: r.by_name, byId: r.by_id, byRole: r.by_role, dept: r.dept, type: r.type, site: r.site, date: r.report_date, shift: r.shift,
-  file: r.file_name, hasFile: !!r.stored_name, rows: r.rows, cols: r.cols, at: r.at, stage: r.stage, note: r.note, log: J(r.log, []) });
+  file: r.file_name, hasFile: !!r.stored_name, rows: r.rows, cols: r.cols, at: r.at, stage: r.stage, note: r.note, log: J(r.log, []), preview: J(r.preview, null) });
 const rowLeave = r => ({ id: r.id, by: r.by_name, byId: r.by_id, dept: r.dept, site: r.site, type: r.type, from: r.from_date, to: r.to_date, reason: r.reason, cover: r.cover, stage: r.stage, at: r.at, decidedBy: r.decided_by });
 const rowOT = r => ({ id: r.id, sup: r.sup_id, supName: r.sup_name, site: r.site, emp: r.emp, name: r.name, dept: r.dept, date: r.date, hours: r.hours, reason: r.reason, stage: r.stage, log: J(r.log, []) });
 const rowCh = r => ({ id: r.id, title: r.title, site: r.site, cat: r.cat, detail: r.detail, raisedBy: r.raised_by, raisedId: r.raised_id, raisedRole: r.raised_role, at: r.at, owner: r.owner, due: r.due, instruction: r.instruction, status: r.status, updates: J(r.updates, []) });
 
 app.get('/api/state', auth, (req, res) => {
   const u = req.user, me = u.emp_id;
-  const uploads = db.prepare('SELECT * FROM uploads ORDER BY at DESC LIMIT 2000').all().filter(r => inScope(u, r.site)).map(rowUpload);
+  const uploads = db.prepare('SELECT * FROM uploads ORDER BY at DESC LIMIT 2000').all().filter(r => inScope(u, r.site) && (u.role !== 'depthead' || r.dept === u.dept || r.by_id === me)).map(rowUpload);
   let ot = db.prepare('SELECT * FROM overtime ORDER BY date DESC, id DESC LIMIT 3000').all();
   ot = ot.filter(r => isCEO(u) || (u.role === 'hr' && inScope(u, r.site)) || (u.role === 'pm' && inScope(u, r.site)) || (u.role === 'depthead' && inScope(u, r.site) && r.dept === u.dept) || r.sup_id === me);
   let lv = db.prepare('SELECT * FROM leaves ORDER BY at DESC LIMIT 3000').all();
@@ -206,13 +211,52 @@ async function validateMonthlyTemplate(filePath, month) {
     return `Incorrect Excel uploaded. The ${monthName} summary sheet headings do not match the SKK template.`;
   return { monthName, dateHeaderRows, sheetCount: wb.worksheets.length };
 }
-app.get('/api/monthly-templates', auth, allow('supervisor'), (req, res) => {
+const MONTHLY_UPLOAD_LOCK_MS = 2 * 60 * 1000;
+function currentMonthlyUploadLock() {
+  const now = new Date().toISOString();
+  db.prepare('DELETE FROM monthly_upload_locks WHERE id=1 AND expires_at<=?').run(now);
+  return db.prepare('SELECT * FROM monthly_upload_locks WHERE id=1').get() || null;
+}
+app.get('/api/monthly-templates/upload-lock', auth, allow('supervisor'), (req,res) => {
+  const row=currentMonthlyUploadLock();
+  res.json(row ? {locked:true,owner:row.by_name,sameUserOtherDevice:row.emp_id===req.user.emp_id && row.session_token!==req.token} : {locked:false,owner:null,sameUserOtherDevice:false});
+});
+app.post('/api/monthly-templates/upload-lock/acquire', auth, allow('supervisor'), (req,res) => {
+  const now=new Date(), nowIso=now.toISOString(), expires=new Date(now.getTime()+MONTHLY_UPLOAD_LOCK_MS).toISOString();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const row=db.prepare('SELECT * FROM monthly_upload_locks WHERE id=1').get();
+    if(row && row.expires_at>nowIso) {
+      db.exec('COMMIT');
+      return res.json({acquired:false,locked:true,owner:row.by_name,sameUserOtherDevice:row.emp_id===req.user.emp_id && row.session_token!==req.token});
+    }
+    db.prepare('DELETE FROM monthly_upload_locks WHERE id=1').run();
+    const token=crypto.randomBytes(32).toString('hex');
+    db.prepare('INSERT INTO monthly_upload_locks(id,emp_id,by_name,lock_token,session_token,expires_at,updated_at) VALUES(1,?,?,?,?,?,?)')
+      .run(req.user.emp_id,req.user.name,token,req.token,expires,nowIso);
+    db.exec('COMMIT'); res.json({acquired:true,token,owner:req.user.name,expiresAt:expires});
+  } catch(e) { try{db.exec('ROLLBACK');}catch(_){} console.error('Monthly upload lock failed:',e); return bad(res,'Could not reserve the monthly workbook upload.',500); }
+});
+app.post('/api/monthly-templates/upload-lock/release', auth, allow('supervisor'), (req,res) => {
+  const token=str(req.body && req.body.lockToken,100);
+  const result=db.prepare('DELETE FROM monthly_upload_locks WHERE id=1 AND emp_id=? AND session_token=? AND lock_token=?').run(req.user.emp_id,req.token,token);
+  res.json({ok:true,released:!!result.changes});
+});
+app.get('/api/monthly-templates', auth, allow('supervisor', 'depthead'), (req, res) => {
   res.json(db.prepare('SELECT report_month, month_name, file_name, at, by_name FROM monthly_templates ORDER BY report_month DESC').all());
 });
 app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.single('file'), async (req, res) => {
   const f = req.file;
   if (!f) return bad(res, 'Choose the SKK monthly production workbook in .xlsx format (up to 10 MB).');
-  const drop = msg => { fs.unlink(f.path, () => {}); return bad(res, msg); };
+  const uploadToken=str(req.body && req.body.uploadLockToken,100);
+  const owned=db.prepare('SELECT 1 FROM monthly_upload_locks WHERE id=1 AND emp_id=? AND session_token=? AND lock_token=? AND expires_at>?')
+    .get(req.user.emp_id,req.token,uploadToken,new Date().toISOString());
+  const drop=msg => {
+    fs.unlink(f.path,()=>{});
+    if(uploadToken) db.prepare('DELETE FROM monthly_upload_locks WHERE id=1 AND emp_id=? AND session_token=? AND lock_token=?').run(req.user.emp_id,req.token,uploadToken);
+    return bad(res,msg);
+  };
+  if(!owned) return drop('Another supervisor or another device is uploading a monthly workbook. Please wait and try again.');
   let month = str(req.body.month, 7);
   if (!month) { try { month = await inferReportMonth(f.path); } catch (e) { return drop('Could not detect the reporting month from Sheet1 date headers.'); } }
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return drop('Choose a valid reporting month.');
@@ -227,6 +271,7 @@ app.post('/api/monthly-templates', auth, allow('supervisor'), monthlyUpload.sing
     db.prepare('INSERT INTO monthly_templates(id,report_month,month_name,by_id,by_name,file_name,stored_name,at,sheet_count,date_header_rows) VALUES(?,?,?,?,?,?,?,?,?,?)')
       .run(id, month, validation.monthName, req.user.emp_id, req.user.name, path.basename(f.originalname).slice(0, 150), path.basename(f.path), nowISO(), validation.sheetCount, validation.dateHeaderRows);
   } catch (e) { return drop('A template for this month already exists. Refresh and check monthly uploads.'); }
+  db.prepare('DELETE FROM monthly_upload_locks WHERE id=1 AND emp_id=? AND session_token=? AND lock_token=?').run(req.user.emp_id,req.token,uploadToken);
   res.json({ ok: true, id, month, monthName: validation.monthName, dateHeaderRows: validation.dateHeaderRows });
 });
 
@@ -320,7 +365,7 @@ function recalculateProductionWorkbook(wb) {
   wb.calcProperties = { ...(wb.calcProperties || {}), calcMode: 'auto', fullCalcOnLoad: true, forceFullCalc: true };
 }
 
-function workbookGrid(ws, editable) {
+function workbookGrid(ws, editable, pendingByAddress = new Map()) {
   const rows = [];
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r), cells = [];
@@ -333,9 +378,10 @@ function workbookGrid(ws, editable) {
         const edge = cell.border && cell.border[side];
         if (edge && edge.style) border[side] = { style: edge.style, color: excelColor(edge.color) || '#B7C3CC' };
       }
+      const pendingChange = pendingByAddress.get(String(cell.address).toUpperCase()) || null;
       cells.push({
-        address: cell.address, value,
-        editable: !!editable && cell.type !== ExcelJS.ValueType.Date && !(value && typeof value === 'object' && value.formula),
+        address: cell.address, value, pendingChange,
+        editable: !!editable && !pendingChange && cell.type !== ExcelJS.ValueType.Date && !(value && typeof value === 'object' && value.formula),
         style: { fill, bold: !!(cell.font && cell.font.bold), italic: !!(cell.font && cell.font.italic),
           fontColor, fontSize: cell.font && cell.font.size || null,
           horizontal: cell.alignment && cell.alignment.horizontal || null,
@@ -351,44 +397,196 @@ function workbookGrid(ws, editable) {
     rowHeights: rows.map((_, i) => ws.getRow(i + 1).height || 22),
     merges: ws.model && ws.model.merges || [] };
 }
-app.get('/api/monthly-workbook/:month', auth, allow('supervisor'), async (req, res) => {
+const WORKBOOK_LOCK_MS = 60 * 1000;
+function activeWorkbookLock(month) {
+  const now = new Date().toISOString();
+  // A lock is valid only while its owning login session still exists and is unexpired.
+  // This also recovers immediately if a browser closes or a logout request is interrupted.
+  db.prepare(`DELETE FROM monthly_workbook_locks
+    WHERE report_month = ?
+      AND (expires_at <= ? OR NOT EXISTS (
+        SELECT 1 FROM sessions s
+        WHERE s.token = monthly_workbook_locks.session_token AND s.expires_at > ?
+      ))`).run(month, now, now);
+  return db.prepare('SELECT emp_id, by_name, expires_at, lock_token, session_token FROM monthly_workbook_locks WHERE report_month = ?').get(month) || null;
+}
+function workbookLockView(row, user) {
+  return row ? { locked:true, owner:row.by_name, expiresAt:row.expires_at, isMine:row.emp_id===user.emp_id,
+    sameUserOtherDevice:row.emp_id===user.emp_id && row.session_token!==user._sessionToken } :
+    { locked:false, owner:null, expiresAt:null, isMine:false, sameUserOtherDevice:false };
+}
+app.get('/api/monthly-workbook/:month/lock', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7);
+  if (!dailyTemplate(month)) return bad(res, 'Monthly workbook not found.', 404);
+  res.json(workbookLockView(activeWorkbookLock(month), req.user));
+});
+app.post('/api/monthly-workbook/:month/lock/acquire', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7);
+  if (!dailyTemplate(month)) return bad(res, 'Monthly workbook not found.', 404);
+  const now = new Date(), nowIso = now.toISOString(), expires = new Date(now.getTime() + WORKBOOK_LOCK_MS).toISOString();
+  const supplied = str(req.body && req.body.lockToken, 100);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Clear expired locks and locks whose owning login session has already ended.
+    db.prepare(`DELETE FROM monthly_workbook_locks
+      WHERE report_month = ?
+        AND (expires_at <= ? OR NOT EXISTS (
+          SELECT 1 FROM sessions s
+          WHERE s.token = monthly_workbook_locks.session_token AND s.expires_at > ?
+        ))`).run(month, nowIso, nowIso);
+    let row = db.prepare('SELECT emp_id, by_name, expires_at, lock_token, session_token FROM monthly_workbook_locks WHERE report_month = ?').get(month);
+    if (row && row.expires_at > nowIso) {
+      // A page refresh keeps the same authenticated session but loses the in-memory
+      // lock token. Let that exact session recover its existing lock and token.
+      // A different device/login has a different session token and remains blocked.
+      if (row.emp_id === req.user.emp_id && row.session_token === req.token &&
+          (!supplied || supplied === row.lock_token)) {
+        db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND lock_token = ? AND session_token = ?')
+          .run(expires, nowIso, month, row.lock_token, req.token);
+        row = { ...row, expires_at: expires };
+        db.exec('COMMIT');
+        return res.json({ acquired: true, token: row.lock_token, ...workbookLockView(row, req.user) });
+      }
+      db.exec('COMMIT');
+      return res.json({ acquired: false, ...workbookLockView(row, req.user) });
+    }
+    db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ?').run(month);
+    const token = crypto.randomBytes(32).toString('hex');
+    db.prepare('INSERT INTO monthly_workbook_locks(report_month, emp_id, by_name, lock_token, session_token, expires_at, updated_at) VALUES(?,?,?,?,?,?,?)')
+      .run(month, req.user.emp_id, req.user.name, token, req.token, expires, nowIso);
+    db.exec('COMMIT');
+    return res.json({ acquired: true, token, ...workbookLockView({ emp_id: req.user.emp_id, by_name: req.user.name, session_token: req.token, expires_at: expires }, req.user) });
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch (_) {}
+    console.error('Workbook lock acquire failed:', e);
+    return bad(res, 'Could not acquire workbook editing access.', 500);
+  }
+});
+app.post('/api/monthly-workbook/:month/lock/heartbeat', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7), token = str(req.body && req.body.lockToken, 100);
+  if (!token) return bad(res, 'Editing lock token is required.', 423);
+  const now = new Date(), nowIso = now.toISOString(), expires = new Date(now.getTime() + WORKBOOK_LOCK_MS).toISOString();
+  const result = db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND emp_id = ? AND session_token = ? AND lock_token = ? AND expires_at > ?')
+    .run(expires, nowIso, month, req.user.emp_id, req.token, token, nowIso);
+  if (!result.changes) return bad(res, 'Your editing access expired or was released. Reload the workbook to continue.', 423);
+  res.json({ ok: true, expiresAt: expires });
+});
+app.post('/api/monthly-workbook/:month/lock/release', auth, allow('supervisor'), (req, res) => {
+  const month = str(req.params.month, 7), token = str(req.body && req.body.lockToken, 100);
+  if (!token) return bad(res, 'Editing lock token is required.', 423);
+  const result = db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND emp_id = ? AND session_token = ? AND lock_token = ?')
+    .run(month, req.user.emp_id, req.token, token);
+  res.json({ ok: true, released: !!result.changes });
+});
+app.get('/api/monthly-workbook/:month', auth, allow('supervisor', 'depthead'), async (req, res) => {
   const month = str(req.params.month, 7), template = dailyTemplate(month);
   if (!template) return bad(res, 'Monthly workbook not found.', 404);
   const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
   try {
+    const updatedAt = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
     const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
     recalculateProductionWorkbook(wb);
-    await wb.xlsx.writeFile(p);
     const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
     if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
-    res.json({ month, monthName: template.month_name, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
+    const pendingChanges = db.prepare("SELECT id, cell_address AS address, old_value AS oldValue, new_value AS newValue, by_id AS byId, by_name AS byName, dept, site, status, created_at AS createdAt, decision_note AS decisionNote FROM monthly_cell_changes WHERE report_month=? AND (status='pending' OR (status='returned' AND by_id=?)) ORDER BY created_at DESC LIMIT 500").all(month,req.user.emp_id);
+    // Attach the pending lock to each Sheet1 cell in the server response itself.
+    // The browser must not rely only on a separate list to decide whether a cell is editable.
+    const pendingByAddress = new Map(pendingChanges.filter(x=>x.status==='pending').map(x=>[String(x.address).toUpperCase(),x]));
+    res.json({ month, monthName: template.month_name, updatedAt, pendingChanges,
+      sheets: [workbookGrid(main, true, pendingByAddress), workbookGrid(summary, false)] });
   } catch (e) { console.error('Workbook read failed:', e); return bad(res, 'Could not open this monthly workbook.'); }
 });
 app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async (req, res) => {
   const month = str(req.params.month, 7), template = dailyTemplate(month), edits = req.body && req.body.edits;
   if (!template) return bad(res, 'Monthly workbook not found.', 404);
+  const lockToken = str(req.body && req.body.lockToken, 100), nowIso = new Date().toISOString();
+  const lock = db.prepare('SELECT emp_id, lock_token, session_token, expires_at FROM monthly_workbook_locks WHERE report_month = ?').get(month);
+  if (!lockToken || !lock || lock.emp_id !== req.user.emp_id || lock.session_token !== req.token || lock.lock_token !== lockToken || lock.expires_at <= nowIso) return bad(res, 'This workbook is currently locked by another supervisor or your editing access expired. Reload to view the latest version.', 423);
   if (!Array.isArray(edits) || !edits.length || edits.length > 500) return bad(res, 'Submit between 1 and 500 cell changes.');
+  const assignedSites = siteNames(req.user);
+  if (assignedSites.length !== 1 || !req.user.dept) return bad(res, 'Your supervisor account must have exactly one assigned site and a department before submitting cell changes.', 403);
   const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
   try {
     const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
     const ws = wb.getWorksheet('Sheet1');
     if (!ws) return bad(res, 'Sheet1 is missing.', 422);
-    for (const edit of edits) {
-      const address = str(edit.address, 8);
-      if (!/^[A-Z]{1,3}[1-9][0-9]{0,4}$/.test(address)) return bad(res, 'Invalid cell address.');
-      const cell = ws.getCell(address);
-      if (cell.value && typeof cell.value === 'object' && cell.value.formula) return bad(res, 'Formula cells cannot be overwritten.');
-      if (edit.value === null || edit.value === '') cell.value = null;
-      else if (typeof edit.value === 'number' && Number.isFinite(edit.value)) cell.value = edit.value;
-      else if (typeof edit.value === 'string' && edit.value.length <= 500) cell.value = edit.value;
-      else return bad(res, 'Cell values must be text, numbers, or blank (maximum 500 characters).');
-    }
-    recalculateProductionWorkbook(wb);
-    await wb.xlsx.writeFile(p);
-    res.json({ ok: true, updated: edits.length, message: 'Sheet1 changes saved. Total, Balance and monthly analysis calculations have been refreshed.' });
-  } catch (e) { console.error('Workbook cell update failed:', e); return bad(res, 'Could not save workbook changes.'); }
+    const seen = new Set();
+    const insert = db.prepare(`INSERT INTO monthly_cell_changes(id,report_month,sheet_name,cell_address,old_value,new_value,by_id,by_name,dept,site,status,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?)`);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const stillOwner = db.prepare('SELECT 1 FROM monthly_workbook_locks WHERE report_month=? AND emp_id=? AND session_token=? AND lock_token=? AND expires_at>?').get(month,req.user.emp_id,req.token,lockToken,new Date().toISOString());
+      if (!stillOwner) throw new Error('Editing access expired before the changes could be submitted.');
+      for (const edit of edits) {
+        const address = str(edit.address, 8).toUpperCase();
+        if (!/^[A-Z]{1,3}[1-9][0-9]{0,4}$/.test(address) || seen.has(address)) throw new Error('Invalid or duplicate cell address in this submission.');
+        seen.add(address);
+        const cell = ws.getCell(address);
+        if (cell.value && typeof cell.value === 'object' && cell.value.formula) throw new Error('Formula cells cannot be changed.');
+        if (cell.type === ExcelJS.ValueType.Date) throw new Error('Date cells cannot be changed.');
+        let value = edit.value;
+        if (!(value === null || value === '' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 500)))
+          throw new Error('Cell values must be text, numbers, or blank (maximum 500 characters).');
+        if (db.prepare("SELECT 1 FROM monthly_cell_changes WHERE report_month=? AND sheet_name='Sheet1' AND cell_address=? AND status='pending'").get(month,address))
+          throw new Error(`Cell ${address} already has a pending change. Wait for its Department Head to decide.`);
+        const serialize = v => JSON.stringify(v === '' ? null : v);
+        insert.run(nextId('MC'),month,'Sheet1',address,serialize(workbookCellValue(cell)),serialize(value),req.user.emp_id,req.user.name,req.user.dept,assignedSites[0],nowISO());
+      }
+      db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month=? AND emp_id=? AND session_token=? AND lock_token=?').run(month,req.user.emp_id,req.token,lockToken);
+      db.exec('COMMIT');
+    } catch(e) { try { db.exec('ROLLBACK'); } catch(_){} throw e; }
+    res.json({ ok:true, submitted:edits.length, lockReleased:true, message:`${edits.length} cell change(s) submitted for your Department Head's approval. The shared workbook values will update after approval.` });
+  } catch (e) {
+    console.error('Workbook cell submission failed:', e);
+    return bad(res, e.message || 'Could not submit workbook changes.');
+  }
+});
+
+
+/* ---------------- monthly workbook cell approvals ---------------- */
+app.get('/api/monthly-approvals', auth, allow('depthead'), (req,res) => {
+  const rows=db.prepare("SELECT id,report_month AS month,cell_address AS address,old_value AS oldValue,new_value AS newValue,by_id AS byId,by_name AS byName,dept,site,created_at AS createdAt FROM monthly_cell_changes WHERE status='pending' AND dept=? ORDER BY created_at").all(req.user.dept)
+    .filter(x=>inScope(req.user,x.site));
+  const months=db.prepare('SELECT report_month,month_name FROM monthly_templates ORDER BY report_month DESC').all();
+  res.json({months,changes:rows});
+});
+app.post('/api/monthly-approvals/:id', auth, allow('depthead'), async (req,res) => {
+  const id=str(req.params.id,80), decision=str(req.body && req.body.decision,12), note=str(req.body && req.body.note,500);
+  if(!['approve','return'].includes(decision)) return bad(res,'Choose approve or return.');
+  const change=db.prepare("SELECT * FROM monthly_cell_changes WHERE id=? AND status='pending'").get(id);
+  if(!change) return bad(res,'This cell change is no longer pending.',404);
+  if(change.dept!==req.user.dept || !inScope(req.user,change.site)) return bad(res,'You can decide only changes from your department and assigned sites.',403);
+  if(decision==='return' && !note) return bad(res,'Add a reason before returning this cell change.');
+  if(decision==='approve') {
+    const template=dailyTemplate(change.report_month);
+    if(!template) return bad(res,'Monthly workbook not found.',404);
+    const p=path.join(UPLOAD_DIR,path.basename(template.stored_name));
+    if(!fs.existsSync(p)) return bad(res,'Monthly workbook file is missing.',404);
+    try {
+      const wb=new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
+      const ws=wb.getWorksheet('Sheet1'), cell=ws && ws.getCell(change.cell_address);
+      if(!cell || (cell.value && typeof cell.value==='object' && cell.value.formula)) return bad(res,'The target cell is missing or is a formula cell.',409);
+      const parsed=J(change.new_value,null);
+      cell.value=parsed;
+      recalculateProductionWorkbook(wb);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const current=db.prepare("SELECT 1 FROM monthly_cell_changes WHERE id=? AND status='pending'").get(id);
+        if(!current) throw new Error('This cell change was already decided by another request.');
+        await wb.xlsx.writeFile(p);
+        db.prepare("UPDATE monthly_cell_changes SET status='approved',decided_by=?,decided_name=?,decided_at=?,decision_note='' WHERE id=? AND status='pending'")
+          .run(req.user.emp_id,req.user.name,nowISO(),id);
+        db.exec('COMMIT');
+      } catch(e){try{db.exec('ROLLBACK');}catch(_){} throw e;}
+    } catch(e){console.error('Monthly cell approval failed:',e);return bad(res,e.message||'Could not apply the approved cell value.',409);}
+  } else {
+    const result=db.prepare("UPDATE monthly_cell_changes SET status='returned',decided_by=?,decided_name=?,decided_at=?,decision_note=? WHERE id=? AND status='pending' AND dept=? AND site=?")
+      .run(req.user.emp_id,req.user.name,nowISO(),note,id,req.user.dept,change.site);
+    if(!result.changes) return bad(res,'This cell change is no longer pending.',409);
+  }
+  res.json({ok:true,status:decision==='approve'?'approved':'returned'});
 });
 
 /* ---------------- daily production entry ---------------- */
@@ -517,23 +715,22 @@ app.post('/api/uploads', auth, allow('supervisor'), upload.single('file'), async
   const clientRows = Math.max(0, parseInt(req.body.rows, 10) || 0);
   const cols = rows ? Math.max(...rows.map(r => r.length)) : Math.max(0, parseInt(req.body.cols, 10) || 0);
   const preview = rows ? rows.slice(0, 61) : J(req.body.preview || 'null', null);
-  const ot = type === 'Overtime Sheet';
-  const stage = ot ? ({ supervisor: 'dh', depthead: 'pm', pm: 'hr', hr: 'done' })[u.role] : 'saved';
+  const stage = 'dh';
   const id = nextId('U');
   db.prepare(`INSERT INTO uploads(id,by_id,by_name,by_role,dept,type,site,report_date,shift,file_name,stored_name,rows,cols,at,stage,note,preview,log)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, u.emp_id, u.name, u.role, u.dept, type, site, str(req.body.date, 10) || today(), str(req.body.shift, 40),
     path.basename(f.originalname).slice(0, 150), path.basename(f.path), rows ? rows.length - 1 : clientRows, cols, nowISO(), stage, str(req.body.note, 300),
-    JSON.stringify(preview), JSON.stringify(ot && stage !== 'dh' ? [[u.name, ROLE_LABEL[u.role], nowISO()]] : []));
+    JSON.stringify(preview), JSON.stringify([[u.name, ROLE_LABEL[u.role], nowISO()]]));
   res.json({ ok: true, id, stage });
 });
 app.get('/api/uploads/:id', auth, (req, res) => {
   const r = db.prepare('SELECT * FROM uploads WHERE id = ?').get(req.params.id);
-  if (!r || !inScope(req.user, r.site)) return bad(res, 'Upload not found.', 404);
+  if (!r || !inScope(req.user, r.site) || (req.user.role === 'depthead' && r.dept !== req.user.dept && r.by_id !== req.user.emp_id)) return bad(res, 'Upload not found.', 404);
   res.json({ ...rowUpload(r), preview: J(r.preview, null) });
 });
 app.get('/api/uploads/:id/file', auth, (req, res) => {
   const r = db.prepare('SELECT * FROM uploads WHERE id = ?').get(req.params.id);
-  if (!r || !inScope(req.user, r.site) || !r.stored_name) return bad(res, 'File not found.', 404);
+  if (!r || !inScope(req.user, r.site) || (req.user.role === 'depthead' && r.dept !== req.user.dept && r.by_id !== req.user.emp_id) || !r.stored_name) return bad(res, 'File not found.', 404);
   const p = path.join(UPLOAD_DIR, path.basename(r.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'File not found on the server.', 404);
   res.download(p, r.file_name);
@@ -569,19 +766,24 @@ app.post('/api/act', auth, allow('depthead', 'pm', 'hr', 'ceo'), (req, res) => {
   if (!table) return bad(res, 'Unknown item.');
   const r = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(str(id, 30));
   if (!r) return bad(res, 'Item not found.', 404);
-  if (kind === 'U' && r.type !== 'Overtime Sheet') return bad(res, 'Only overtime sheets need verification.');
+  if (kind === 'U' && !['dh','pm'].includes(u.role)) return bad(res, 'Only Department Heads and Project Managers can approve reports.');
+  if (kind === 'U' && !['dh','pm'].includes(r.stage)) return bad(res, 'This report is not waiting for approval.');
   if (kind === 'L') {
     if (r.by_id === u.emp_id) return bad(res, 'You cannot approve your own leave.');
     if (r.stage !== leaveKeyOf(u)) return bad(res, r.stage === 'ceo' ? 'Only the CEO approves leave of department heads.' : 'This leave request is not waiting for you.');
   } else if (r.stage !== key) return bad(res, 'This item is not waiting for you.');
   if (!inScope(u, r.site)) return bad(res, 'This item is from another site.', 403);
-  if (r.stage === 'dh' && r.dept !== u.dept) return bad(res, `Only the ${r.dept} Head can do this.`, 403);
+  if (kind === 'U' && u.role === 'depthead' && r.dept !== u.dept) return bad(res, `Only the ${r.dept} Head can do this.`, 403);
+  if (kind === 'U' && u.role === 'pm' && siteIds(u).length !== 1) return bad(res, 'Project Manager access must be assigned to exactly one site.', 403);
+  if (r.stage === 'dh' && kind !== 'U' && r.dept !== u.dept) return bad(res, `Only the ${r.dept} Head can do this.`, 403);
   const stamp = [u.name, ROLE_LABEL[u.role], nowISO()];
   if (kind === 'L') {
     db.prepare('UPDATE leaves SET stage = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(ok ? 'done' : 'rejected', u.name, nowISO(), r.id);
   } else {
-    const log = J(r.log, []); log.push(ok ? stamp : [...stamp, 'returned']);
-    db.prepare(`UPDATE ${table} SET stage = ?, log = ? WHERE id = ?`).run(ok ? NEXT_OT[key] : 'rejected', JSON.stringify(log), r.id);
+    const log = J(r.log, []); log.push(ok ? stamp : [...stamp, 'returned', str(req.body.note, 300)]);
+    const nextStage = kind === 'U' ? (ok ? (u.role === 'depthead' ? 'pm' : 'approved') : 'returned') : (ok ? NEXT_OT[key] : 'rejected');
+    const nextNote = kind === 'U' ? (ok ? '' : str(req.body.note, 300) || 'Please correct and resubmit.') : r.note;
+    db.prepare(`UPDATE ${table} SET stage = ?, note = ?, log = ? WHERE id = ?`).run(nextStage, nextNote, JSON.stringify(log), r.id);
   }
   res.json({ ok: true });
 });
@@ -647,6 +849,9 @@ app.post('/api/users', auth, allow('hr', 'ceo'), (req, res) => {
   if (!o.name) return bad(res, 'Enter the name.');
   if (!ROLES.includes(o.role) || (o.role === 'ceo' && req.user.role !== 'ceo')) return bad(res, 'Pick a valid role.');
   if (!o.sites.length) return bad(res, 'Pick at least one site.');
+  if (['supervisor','pm'].includes(o.role) && o.sites.length !== 1) return bad(res, `${o.role === 'pm' ? 'Project Managers' : 'Supervisors'} must be assigned to exactly one site.`);
+  if (o.role === 'hr' && o.sites.length !== 1 && o.sites.length !== sites().length) return bad(res, 'HR must be assigned to one site or all sites.');
+  if (o.role === 'depthead' && !o.dept) return bad(res, 'Choose a department for the Department Head.');
   if (outsideMySites(req.user, o.sites)) return bad(res, 'You can only create logins for your own site.', 403);
   if (pw.length < 8) return bad(res, 'Temporary password needs at least 8 characters.');
   db.prepare(`INSERT INTO users(emp_id,name,role,title,dept,site_ids,reports_to,joined,pass_hash,must_change,active,created_at) VALUES(?,?,?,?,?,?,?,?,?,1,1,?)`)
@@ -672,6 +877,9 @@ app.post('/api/users/:id', auth, allow('hr', 'ceo'), (req, res) => {
   }
   const o = cleanUser(req.body, false);
   if (!o.name || !ROLES.includes(o.role) || !o.sites.length) return bad(res, 'Name, role and at least one site are needed.');
+   if (['supervisor','pm'].includes(o.role) && o.sites.length !== 1) return bad(res, `${o.role === 'pm' ? 'Project Managers' : 'Supervisors'} must be assigned to exactly one site.`);
+   if (o.role === 'hr' && o.sites.length !== 1 && o.sites.length !== sites().length) return bad(res, 'HR must be assigned to one site or all sites.');
+   if (o.role === 'depthead' && !o.dept) return bad(res, 'Choose a department for the Department Head.');
   if (o.role === 'ceo' && req.user.role !== 'ceo') return bad(res, 'Pick a valid role.');
   if (outsideMySites(req.user, o.sites)) return bad(res, 'You can only give access to your own site.', 403);
   if (t.emp_id === req.user.emp_id && (o.role !== t.role || JSON.stringify(o.sites) !== t.site_ids)) return bad(res, 'You cannot change your own level or sites. Ask Head Office HR or the CEO.');

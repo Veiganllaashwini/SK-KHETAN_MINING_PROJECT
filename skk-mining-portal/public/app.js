@@ -105,11 +105,11 @@ function fmtDT(iso) { const d = new Date(iso); return d.toLocaleDateString('en-I
 const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / 864e5);
 const addDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const yesterday = () => addDays(TODAY, -1);
-function stageLabel(st, dept) { return ({ dh: `With ${dept || 'Dept'} Head`, pm: 'With Project Manager', hr: 'With HR', hohr: 'With Head Office HR', ceo: 'With CEO', done: 'Done', rejected: 'Returned', saved: 'Saved' })[st]; }
+function stageLabel(st, dept) { return ({ dh: `With ${dept || 'Dept'} Head`, pm: 'With Project Manager', approved: 'Approved by both levels', returned: 'Returned to Supervisor', hr: 'With HR', hohr: 'With Head Office HR', ceo: 'With CEO', done: 'Done', rejected: 'Returned', saved: 'Saved' })[st]; }
 function stagePill(it, kind) {
   const st = it.stage; let txt = stageLabel(st, it.dept);
   if (st === 'done') txt = kind === 'ot' || it.type === 'Overtime Sheet' ? 'Accepted by HR' : 'Approved';
-  const c = { done: 'good', saved: 'good', rejected: 'bad' }[st] || 'warn'; return `<span class="pill ${c}">${txt}</span>`;
+  const c = { done: 'good', approved: 'good', saved: 'good', rejected: 'bad', returned: 'bad' }[st] || 'warn'; return `<span class="pill ${c}">${txt}</span>`;
 }
 
 /* ---------- module figures per site (SAMPLE until real Excel templates are mapped) ---------- */
@@ -151,7 +151,7 @@ function genSite(name, i) {
 }
 
 /* ---------- local UI state ---------- */
-const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false, dailyData: null, dailyMonth: '', dailyDate: '' };
+const S = { uid: null, view: 'dashboard', ceoCat: 'All', pmLine: 0, upl: null, uplFile: null, uplSheet: 0, uplType: null, recSite: 0, recTab: 'production', tvTimer: null, busy: false, dailyData: null, dailyMonth: '', dailyDate: '', workbookLock: null, workbookLockTimer: null, workbookLockLastBeat: 0, workbookFinishedEditing: false, monthlyUploadPollTimer: null };
 const me = () => USERS[S.uid];
 const load = () => ST;
 
@@ -160,8 +160,9 @@ function mine(it) { const u = me(), k = ROLE_STAGE[u.role]; return !!k && it.sta
 // Leave approval: supervisors -> own Dept Head; Dept Heads, PMs, Head Office HR -> CEO only; Site HR -> Head Office HR
 const leaveKey = u => u.role === 'ceo' ? 'ceo' : u.role === 'depthead' ? 'dh' : isHO(u) ? 'hohr' : null;
 function leaveMine(l) { const u = me(), k = leaveKey(u); return !!k && l.byId !== S.uid && l.stage === k && (k !== 'dh' || l.dept === u.dept); }
-function queues() { const d = load(); return { ot: d.ot.filter(mine), lv: d.leaves.filter(leaveMine), up: d.uploads.filter(u => u.type === 'Overtime Sheet' && mine(u)) }; }
-function pendingCount() { const q = queues(); return q.ot.length + q.lv.length + q.up.length; }
+function reportMine(it) { const u = me(); return (u.role === 'depthead' && it.stage === 'dh' && it.dept === u.dept) || (u.role === 'pm' && it.stage === 'pm' && u.sites.length === 1 && u.sites.includes(SITES.indexOf(it.site))); }
+function queues() { const d = load(); return { ot: d.ot.filter(mine), lv: d.leaves.filter(leaveMine), up: d.uploads.filter(u => u.type === 'Overtime Sheet' && mine(u)), reports: d.uploads.filter(reportMine) }; }
+function pendingCount() { const q = queues(); return q.ot.length + q.lv.length + q.up.length + q.reports.length; }
 function openTasks() { return load().ch.filter(c => c.owner === S.uid && c.status !== 'done'); }
 
 /* ---------- login ---------- */
@@ -256,7 +257,21 @@ function render() {
       <main class="content" id="content">${viewHTML()}</main>
     </div>
   </div>`;
-  document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { if (!NAV[u.role].some(n => n[0] === b.dataset.nav)) return; S.view = b.dataset.nav; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => {
+    if (!NAV[u.role].some(n => n[0] === b.dataset.nav)) return;
+    const nextView = b.dataset.nav;
+    if (S.view === 'daily-entry' && nextView !== 'daily-entry') {
+      if (S.workbookLock?.token) api('POST', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}/lock/release`, { lockToken: S.workbookLock.token }).catch(() => {});
+      clearInterval(S.workbookLockTimer);
+      S.workbookData = null; S.workbookMonth = ''; S.workbookLock = null; S.workbookFinishedEditing = false;
+    }
+    if (nextView === 'daily-entry') {
+      clearInterval(S.workbookLockTimer);
+      S.workbookData = null; S.workbookMonth = ''; S.workbookLock = null; S.workbookFinishedEditing = false;
+      S.workbookMonths = []; S.workbookMonthsLoaded = false; S.workbookMonthsLoading = false;
+    }
+    S.view = nextView; render(); window.scrollTo(0, 0);
+  });
   $('#logout').onclick = logout;
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   bindView();
@@ -311,7 +326,7 @@ function uploadsTable(rows, opts = {}) {
   if (!rows.length) return `<div class="empty">No uploads yet.</div>`;
   return `<div class="tbl-wrap"><table><thead><tr><th>ID</th>${opts.by ? '<th>Uploaded by</th>' : ''}<th>Report</th><th>Site</th><th>File</th><th class="r">Rows</th><th>Uploaded</th><th>Status</th><th></th></tr></thead><tbody>
   ${rows.map(u => `<tr><td class="num">${u.id}</td>${opts.by ? `<td>${esc(u.by)}</td>` : ''}<td>${esc(u.type)}</td><td>${esc(u.site)}</td><td class="num" style="font-size:.8rem">${esc(u.file)}</td><td class="r num">${u.rows}</td><td>${fmtDT(u.at)}</td><td>${stagePill(u)}</td>
-  <td><button class="btn sm" data-view-upload="${u.id}">View</button>${opts.act && mine(u) ? ` <button class="btn sm good" data-approve="U:${u.id}">${me().role === 'hr' ? 'Accept' : 'Verify'}</button> <button class="btn sm" data-reject="U:${u.id}">Return</button>` : ''}</td></tr>`).join('')}
+  <td><button class="btn sm" data-view-upload="${u.id}">View</button>${opts.act && (opts.reportAct ? reportMine(u) : mine(u)) ? ` <button class="btn sm good" data-approve="U:${u.id}">${me().role === 'pm' ? 'Final approve' : 'Approve'}</button> <button class="btn sm" data-reject="U:${u.id}">Return</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
 
@@ -437,7 +452,7 @@ function vLeaveRegister() {
 
 /* ---------- MONTHLY WORKBOOK SPREADSHEET ---------- */
 function vDailyEntry() {
-  const data = S.workbookData, month = S.workbookMonth || '';
+  const data = S.workbookData, month = S.workbookMonth || '', lock = S.workbookLock || { locked: false, canEdit: false };
   if (!data) return `<div class="card"><div class="card-h"><h3>Monthly Production Workbook</h3><span class="sub">Edit the original Sheet1 grid</span></div>
     <div class="field"><label for="workbookMonth">Uploaded workbook</label><select class="input" id="workbookMonth"><option value="">Choose a month</option>${(S.workbookMonths || []).map(x => `<option value="${esc(x.report_month)}" ${x.report_month===month?'selected':''}>${esc(x.month_name)} ${esc(x.report_month.slice(0,4))}</option>`).join('')}</select></div>
     <div class="actions" style="margin-top:12px"><button class="btn primary" id="workbookLoad" ${(S.workbookMonths||[]).length?'':'disabled'}>Open workbook</button></div>
@@ -488,30 +503,140 @@ function vDailyEntry() {
     if (sheet.name === 'Sheet1' && typeof cell.value === 'string' && /^(Total|Balance)$/i.test(cell.value.trim())) parts.push('font-weight:700;background:#F4B183;color:#263445');
     return parts.join(';');
   };
-  return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">Sheet1 is editable; ${esc(data.monthName)} analysis is read-only</span></div>
+  const lockMessage = lock.canEdit
+    ? '<div class="route-note" style="border-left:4px solid #23834A">You have editing access on this device. Other supervisors and other devices using your login can view only.</div>'
+    : lock.locked
+      ? '<div class="route-note" style="border-left:4px solid #D97706">'+(lock.sameUserOtherDevice ? 'Your account is already editing this workbook on another device. Close editing there before taking control here.' : 'Currently being edited by <b>'+esc(lock.owner || 'another supervisor')+'</b>. You can view the workbook, but editing is temporarily disabled.')+'</div>'
+      : '<div class="route-note">This workbook is currently available as read-only. Select “Start editing” to take the editing lock.</div>';
+  return `<div class="card workbook-card"><div class="card-h"><h3>${esc(data.monthName)} Production Workbook</h3><span class="sub">One shared workbook for all sites · one editor at a time</span></div>
+    ${lockMessage}
     <div class="chips" style="margin-bottom:12px">${data.sheets.map((x,i)=>`<button class="chip ${i===(S.workbookTab||0)?'on':''}" data-workbook-tab="${i}">${esc(x.name)} ${i===1?'(Read only)':''}</button>`).join('')}</div>
-    <div class="route-note">${sheet.name==='Sheet1'?'Columns A, B and C stay fixed while you scroll across the daily columns. Edit the cells directly; formula and date cells are locked.':'The September analysis is linked to Sheet1. B1, B2, C1 and C2 are retained as the analysis day-count inputs. This sheet is read-only.'}</div>
+    <div class="route-note">${sheet.name==='Sheet1'?'Columns A, B and C stay fixed while you scroll across the daily columns. Formula and date cells are locked.':'The monthly analysis is linked to Sheet1 and is read-only.'}</div>
     <div class="workbook-scroll" style="max-height:70vh;margin-top:12px"><table class="workbook-table"><tbody>
     ${sheet.rows.map((row,ri)=>`<tr style="height:${sheet.name==='September' && row.every(x=>x.value===''||x.value==null) ? 9 : (sheet.rowHeights?.[ri] || 22)}px"><th class="workbook-rownum">${ri+1}</th>${row.map((cell,ci)=>{
       if (mergeCovered.has(ri+','+ci)) return '';
       const merge=mergeStarts.get(ri+','+ci);
-      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), editable=sheet.name==='Sheet1'&&cell.editable;
+      const v=cell.value, formula=v&&typeof v==='object'&&v.formula, raw=formula?(v.value??''):v, value=(typeof raw==='number' ? (sheet.name==='September' ? (ci===7 ? Math.round(Math.max(0,Math.min(1,raw))*100)+'%' : String(Math.round(raw))) : (ci===33||ci===34 ? raw.toFixed(2) : raw)) : raw), pending=cell.pendingChange||(data.pendingChanges||[]).find(x=>String(x.address).toUpperCase()===String(cell.address).toUpperCase()&&x.status==='pending'), returned=(data.pendingChanges||[]).find(x=>String(x.address).toUpperCase()===String(cell.address).toUpperCase()&&x.status==='returned'), editable=sheet.name==='Sheet1'&&cell.editable&&!!lock.canEdit&&!pending;
       const width=sheet.widths?.[ci] || 110, span=merge?.colSpan||1, rowspan=merge?.rowSpan||1, totalWidth=Array.from({length:span},(_,n)=>sheet.widths?.[ci+n]||110).reduce((x,y)=>x+y,0), sticky=sheet.name==='Sheet1'&&ci<3;
       const left=sticky?stickyLeft[ci]:0, zIndex=sticky?String(6-ci):'1';
       const style=`width:${totalWidth}px;min-width:${totalWidth}px;max-width:${totalWidth}px;${sticky?'position:sticky;left:'+left+'px;z-index:'+zIndex+';':''}${cellCss(cell,ri,ci)}`;
       const inputStyle=`width:100%;height:100%;box-sizing:border-box;border:0;padding:6px 8px;background:transparent;color:inherit;font:inherit;text-align:inherit;white-space:inherit;`;
-      return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:''}" style="${inputStyle}"></td>`;
+      return `<td class="workbook-cell ${sticky?'workbook-sticky':''}" ${merge?`colspan="${merge.colSpan}" rowspan="${merge.rowSpan}"`:''} style="${style}"><input ${editable?'data-workbook-cell="'+cell.address+'" data-original="'+esc(value??'')+'"':''} ${editable?'':'disabled'} aria-label="${colLetter(ci+1)}${ri+1}" value="${esc(value??'')}" title="${formula?'Formula: '+v.formula:pending?'Pending approval by '+pending.byName+' ('+pending.site+')':returned?'Returned by Department Head: '+(returned.decisionNote||'Please correct and resubmit.'):''}" style="${inputStyle}"></td>`;
     }).join('')}</tr>`).join('')}
     </tbody></table></div>
-    <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'?'<button class="btn primary" id="workbookSave">Save changes</button>':''}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
+    <div class="actions" style="margin-top:14px"><button class="btn" id="workbookBack">Choose another workbook</button>${sheet.name==='Sheet1'&&lock.canEdit?'<button class="btn primary" id="workbookSave">Save changes &amp; release editing</button><button class="btn" id="workbookFinish">Finish editing</button>':(sheet.name==='Sheet1'&&!lock.locked?'<button class="btn primary" id="workbookEdit">Start editing</button>':'')}<a class="btn sm" href="/api/daily-production/${encodeURIComponent(data.month)}/download">Download workbook</a></div>
     <div class="sub" id="workbookMessage" style="margin-top:10px" aria-live="polite"></div></div>`;
 }
 async function loadMonthlyWorkbook() {
   const month = $('#workbookMonth')?.value || S.workbookMonth;
   if (!month) return;
   S.workbookMonth = month;
-  try { S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(month)}`); S.workbookTab = 0; render(); }
-  catch(e) { const m=$('#workbookMessage'); if(m)m.textContent=e.message; else toast(e.message); }
+  S.workbookFinishedEditing = false;
+  try {
+    const lock = await api('POST', `/api/monthly-workbook/${encodeURIComponent(month)}/lock/acquire`, {});
+    S.workbookLock = lock.acquired ? { locked: true, owner: lock.owner, expiresAt: lock.expiresAt, isMine: true, canEdit: true, token: lock.token } : { locked: !!lock.locked, owner: lock.owner, expiresAt: lock.expiresAt, isMine: false, sameUserOtherDevice: !!lock.sameUserOtherDevice, canEdit: false };
+    S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(month)}`);
+    S.workbookTab = 0;
+    render();
+    startWorkbookLockPolling();
+  } catch(e) {
+    if (e.message && /workbook not found|monthly workbook/i.test(e.message)) {
+      S.workbookData = null; S.workbookLock = null; S.workbookMonth = ''; S.workbookFinishedEditing = false;
+      clearInterval(S.workbookLockTimer);
+      try { S.workbookMonths = await api('GET','/api/monthly-templates'); S.workbookMonthsLoaded = true; } catch (_) {}
+      render();
+      toast('That monthly workbook is no longer available. Upload a workbook before opening Daily Production Entry.');
+      return;
+    }
+    const m=$('#workbookMessage'); if(m)m.textContent=e.message; else toast(e.message);
+  }
+}
+function startWorkbookLockPolling() {
+  clearInterval(S.workbookLockTimer);
+  S.workbookLockTimer = setInterval(refreshWorkbookLock, 5000);
+}
+async function refreshWorkbookLock() {
+  if (S.view !== 'daily-entry' || !S.workbookData || !S.workbookMonth) return;
+  const month = S.workbookMonth, url = `/api/monthly-workbook/${encodeURIComponent(month)}`;
+  try {
+    if (S.workbookLock?.token && Date.now() - S.workbookLockLastBeat > 15000) {
+      await api('POST', url + '/lock/heartbeat', { lockToken: S.workbookLock.token });
+      S.workbookLockLastBeat = Date.now();
+    }
+    let status = await api('GET', url + '/lock');
+    // Viewers poll the workbook revision as well as the lock. This refreshes their
+    // visible cells as soon as another supervisor saves, without a manual reload.
+    if (!S.workbookLock?.token) {
+      const latestWorkbook = await api('GET', url);
+      if (latestWorkbook.updatedAt !== S.workbookData.updatedAt || JSON.stringify(latestWorkbook.pendingChanges||[]) !== JSON.stringify(S.workbookData.pendingChanges||[])) {
+        S.workbookData = latestWorkbook;
+        render();
+      }
+    }
+    if (S.workbookLock?.token && !status.isMine) {
+      S.workbookLock = { ...status, canEdit: false };
+      S.workbookLock.token = null;
+      S.workbookFinishedEditing = true;
+      S.workbookData = await api('GET', url);
+      render();
+      return;
+    }
+    if (!S.workbookLock?.token && !S.workbookFinishedEditing && !status.locked) {
+      const acquired = await api('POST', url + '/lock/acquire', {});
+      if (acquired.acquired) {
+        S.workbookLock = { locked: true, owner: acquired.owner, expiresAt: acquired.expiresAt, isMine: true, canEdit: true, token: acquired.token };
+        S.workbookLockLastBeat = Date.now();
+        S.workbookData = await api('GET', url);
+        render();
+        return;
+      }
+      status = acquired;
+    }
+    const previous = S.workbookLock || {};
+    const next = { ...status, canEdit: !!S.workbookLock?.token && !!status.isMine, token: S.workbookLock?.token || null };
+    if (previous.owner !== next.owner || previous.locked !== next.locked || previous.canEdit !== next.canEdit) {
+      S.workbookLock = next;
+      render();
+    } else S.workbookLock = next;
+  } catch(e) {
+    if (e.message && /monthly workbook not found|workbook file is missing/i.test(e.message)) {
+      clearInterval(S.workbookLockTimer);
+      S.workbookData = null; S.workbookMonth = ''; S.workbookLock = null; S.workbookFinishedEditing = false;
+      try { S.workbookMonths = await api('GET','/api/monthly-templates'); S.workbookMonthsLoaded = true; } catch (_) { S.workbookMonths = []; }
+      render();
+      toast('The workbook is no longer available. The page has been returned to the upload selection.');
+    } else if (e.message && /editing access expired|released/i.test(e.message)) {
+      S.workbookLock = { locked: false, canEdit: false, owner: null };
+      S.workbookFinishedEditing = false;
+      try { S.workbookData = await api('GET', url); render(); } catch (_) {}
+    }
+  }
+}
+async function acquireWorkbookEditing() {
+  if (!S.workbookMonth) return;
+  S.workbookFinishedEditing = false;
+  const url = `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}`;
+  try {
+    const result = await api('POST', url + '/lock/acquire', {});
+    S.workbookLock = result.acquired
+      ? { locked: true, owner: result.owner, expiresAt: result.expiresAt, isMine: true, canEdit: true, token: result.token }
+      : { locked: !!result.locked, owner: result.owner, expiresAt: result.expiresAt, isMine: false, sameUserOtherDevice: !!result.sameUserOtherDevice, canEdit: false };
+    if (result.acquired) { S.workbookLockLastBeat = Date.now(); S.workbookData = await api('GET', url); }
+    render();
+  } catch(e) { toast(e.message); }
+}
+async function releaseWorkbookEditing(confirmDiscard = false) {
+  if (!S.workbookLock?.token) return;
+  if (confirmDiscard && !confirm('Finish editing and release the lock? Any unsaved cell changes will be discarded.')) return;
+  const token = S.workbookLock.token, url = `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}`;
+  try {
+    await api('POST', url + '/lock/release', { lockToken: token });
+    S.workbookLock = { locked: false, canEdit: false, owner: null };
+    S.workbookFinishedEditing = true;
+    S.workbookData = await api('GET', url);
+    render();
+    const m=$('#workbookMessage'); if(m)m.textContent='Editing access released. Another supervisor can now edit the shared workbook.';
+  } catch(e) { toast(e.message); }
 }
 /* ---------- UPLOAD ---------- */
 function vUpload() {
@@ -524,6 +649,7 @@ function vUpload() {
     </div>
     <div class="route-note">The server checks sheet order, summary headings and every daily date header before saving. Only one workbook is allowed per month.</div>
     <div class="actions" style="margin-top:12px"><button class="btn primary" id="monthlySubmit">Validate and upload monthly workbook</button></div>
+      <div id="monthlyLockMessage" class="route-note" style="margin-top:10px" aria-live="polite">Checking upload availability…</div>
     <div id="monthlyMessage" class="sub" style="margin-top:10px" aria-live="polite"></div><div id="monthlyHistory" class="sub" style="margin-top:8px"></div>
   </div>` : '';
   const isOT = type === 'Overtime Sheet';
@@ -629,10 +755,54 @@ function vApprovals() {
     <div class="card"><div class="card-h"><h3>All leave decided</h3></div>${leaveTable(d.leaves.filter(l => l.stage === 'done' || l.stage === 'rejected').slice(0, 30), false)}</div>`;
   return `<div class="grid g3">${stat('overtime', q.ot.length ? 'w' : 'g', `Overtime entries to ${verb}`, q.ot.length, q.ot.length ? fmtN(q.ot.reduce((a, x) => a + x.hours, 0)) + ' hrs' : '')}${stat('upload', q.up.length ? 'w' : 'g', `Overtime sheets to ${verb}`, q.up.length, '')}${stat('leave', q.lv.length ? 'w' : 'g', 'Leave requests', q.lv.length, '')}</div>
   <div class="route-note">Only overtime needs verification: ${r === 'depthead' ? `you verify overtime for <b>${esc(me().dept)}</b> staff` : r === 'pm' ? 'you verify after the Department Head' : 'you accept after the Department Head and Project Manager verify'}. All other Excel reports are saved without approval.</div>
+  <div class="card"><div class="card-h"><h3>${ic('upload')}Excel reports waiting for your approval</h3><span class="sub">${r === 'depthead' ? 'Your department · your assigned sites' : 'All departments · your single assigned site'}</span></div>${uploadsTable(q.reports, { by: 1, act: 1, reportAct: 1 })}</div>
+  ${r === 'depthead' ? '<div class="card" id="monthlyApprovalSection"><div class="card-h"><h3>Monthly Production Workbook — cell approvals</h3></div><div class="sub">Loading pending cell changes…</div></div>' : ''}
   <div class="card"><div class="card-h"><h3>${ic('overtime')}Overtime waiting for you</h3></div>${otTable(q.ot, true)}</div>
   ${q.up.length ? `<div class="card"><div class="card-h"><h3>${ic('upload')}Overtime sheets waiting for you</h3></div>${uploadsTable(q.up, { by: 1, act: 1 })}</div>` : ''}
   ${r === 'depthead' || q.lv.length || isHO(me()) ? `<div class="card"><div class="card-h"><h3>${ic('leave')}${r === 'depthead' ? `Leave requests from ${esc(me().dept)} supervisors` : 'Leave requests from Site HR'}</h3></div>${leaveTable(q.lv, true)}</div>` : ''}
   ${r === 'hr' ? `<div class="card"><div class="card-h"><h3>Overtime accepted</h3><span class="sub num">${fmtN(d.ot.filter(x => x.stage === 'done').reduce((a, x) => a + x.hours, 0))} hrs</span></div>${otTable(d.ot.filter(x => x.stage === 'done'))}</div>` : ''}`;
+}
+
+
+/* ---------- MONTHLY WORKBOOK APPROVALS (DEPARTMENT HEAD) ---------- */
+async function loadMonthlyApprovalQueue() {
+  const host=$('#monthlyApprovalSection');
+  if(!host || me().role!=='depthead') return;
+  try {
+    const data=await api('GET','/api/monthly-approvals');
+    S.monthlyApprovalQueue=data;
+    const changes=data.changes||[];
+    host.innerHTML=`<div class="card-h"><h3>Monthly Production Workbook — cell approvals</h3><span class="sub">${changes.length} pending cell change(s)</span></div>
+      <div class="route-note">You can view each complete shared workbook. You can approve or return only changes from your department and assigned sites.</div>
+      <div class="chips" style="margin:10px 0">${(data.months||[]).map(m=>`<button class="chip" data-monthly-view="${esc(m.report_month)}">View ${esc(m.month_name)} ${esc(m.report_month.slice(0,4))}</button>`).join('')}</div>
+      ${changes.length?`<div class="tbl-wrap"><table><thead><tr><th>Month</th><th>Cell</th><th>Supervisor</th><th>Site</th><th>Department</th><th>Previous</th><th>Proposed</th><th>Submitted</th><th>Decision</th></tr></thead><tbody>
+      ${changes.map(x=>{const val=v=>{try{return JSON.parse(v);}catch(_){return v;}};return `<tr><td>${esc(x.month)}</td><td><b>${esc(x.address)}</b></td><td>${esc(x.byName)}<br><span class="sub">${esc(x.byId)}</span></td><td>${esc(x.site)}</td><td>${esc(x.dept)}</td><td>${esc(val(x.oldValue)??'')}</td><td><b>${esc(val(x.newValue)??'')}</b></td><td>${fmtDT(x.createdAt)}</td><td><button class="btn sm primary" data-monthly-decision="approve:${esc(x.id)}">Approve</button> <button class="btn sm" data-monthly-decision="return:${esc(x.id)}">Return</button></td></tr>`;}).join('')}
+      </tbody></table></div>`:'<div class="empty">No monthly workbook cell changes are waiting for your approval.</div>'}`;
+    bindMonthlyApprovalActions(host);
+  } catch(e) { host.innerHTML='<div class="card-h"><h3>Monthly Production Workbook — cell approvals</h3></div><div class="err">'+esc(e.message)+'</div>'; }
+}
+function bindMonthlyApprovalActions(host) {
+  host.querySelectorAll('[data-monthly-view]').forEach(b=>b.onclick=()=>openMonthlyApprovalWorkbook(b.dataset.monthlyView));
+  host.querySelectorAll('[data-monthly-decision]').forEach(b=>b.onclick=async()=>{
+    const [decision,id]=b.dataset.monthlyDecision.split(':');
+    const note=decision==='return'?prompt('Reason for returning this cell change to the Supervisor:'): '';
+    if(decision==='return' && (note===null || !note.trim())) return;
+    b.disabled=true;
+    try { await api('POST',`/api/monthly-approvals/${encodeURIComponent(id)}`,{decision,note:note||''}); await loadMonthlyApprovalQueue(); await refresh(); }
+    catch(e){b.disabled=false;toast(e.message);}
+  });
+}
+async function openMonthlyApprovalWorkbook(month) {
+  try {
+    const data=await api('GET',`/api/monthly-workbook/${encodeURIComponent(month)}`);
+    const bg=document.createElement('div');bg.className='modal-bg';
+    const sheets=data.sheets||[];
+    const table=sheet=>`<div class="tbl-wrap" style="max-height:65vh;overflow:auto"><table><tbody>${sheet.rows.map((row,i)=>`<tr><th>${i+1}</th>${row.map(cell=>{const pending=(data.pendingChanges||[]).find(p=>p.address===cell.address);return `<td title="${pending?'Pending approval: '+esc(pending.byName):''}" style="min-width:90px;white-space:pre-wrap;${pending?'background:#FFF0CC;border:2px solid #D97706;':''}">${esc(cell.value&&typeof cell.value==='object'?(cell.value.value??''):cell.value??'')}${pending?'<br><small>Pending · '+esc(pending.byName)+'</small>':''}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div>`;
+    bg.innerHTML=`<div class="modal" style="max-width:95vw;width:1200px"><div class="card-h"><h3>${esc(data.monthName)} ${esc(month)} — complete workbook (read only)</h3><button class="btn sm" data-monthly-close>Close</button></div><div class="chips" style="margin:10px 0">${sheets.map((s,i)=>`<button class="chip ${i===0?'on':''}" data-monthly-sheet="${i}">${esc(s.name)}</button>`).join('')}</div><div id="monthlyWorkbookPreview">${sheets[0]?table(sheets[0]):''}</div><div class="sub" style="margin-top:8px">Highlighted cells have pending changes. Approval decisions are available in the queue.</div></div>`;
+    document.body.appendChild(bg);
+    bg.querySelector('[data-monthly-close]').onclick=()=>bg.remove();
+    bg.querySelectorAll('[data-monthly-sheet]').forEach(b=>b.onclick=()=>{bg.querySelectorAll('[data-monthly-sheet]').forEach(x=>x.classList.toggle('on',x===b));bg.querySelector('#monthlyWorkbookPreview').innerHTML=table(sheets[+b.dataset.monthlySheet]);});
+  } catch(e){toast(e.message);}
 }
 
 /* ---------- DEPT HEAD ---------- */
@@ -885,7 +1055,7 @@ function vEmployees() {
   if (!EMP) { setTimeout(loadEmployees, 0); return `<div class="loading">Loading employees…</div>`; }
   const e = EMP_EDIT, canAll = me().role === 'ceo' || isHO(me());
   const level = x => x.role === 'hr' ? (x.sites.length >= SITES.length ? 'hohr' : 'sitehr') : x.role;
-  const roleOpts = [['supervisor', 'Supervisor'], ['depthead', 'Department Head (HOD)'], ['pm', 'Project Manager'], ['sitehr', 'Site HR (one site only)'], ...(canAll ? [['hohr', 'Head Office HR (all sites)']] : []), ...(me().role === 'ceo' ? [['ceo', 'CEO']] : [])];
+  const roleOpts = [['supervisor', 'Supervisor'], ['depthead', 'Department Head (HOD)'], ['pm', 'Project Manager'], ['sitehr', 'HR (one site)'], ...(canAll ? [['hohr', 'HR (all sites)']] : []), ...(me().role === 'ceo' ? [['ceo', 'CEO']] : [])];
   const allowed = me().role === 'ceo' || isHO(me()) ? SITES.map((_, i) => i) : me().sites;
   const siteChecks = sel => `<div class="site-checks">${allowed.map(i => `<label><input type="checkbox" name="empSite" value="${i}" ${sel.includes(i) || (!e && allowed.length === 1) ? 'checked' : ''}>${esc(SITES[i])}</label>`).join('')}</div>`;
   return `<div class="card"><div class="card-h"><h3>${ic('employees')}${e ? 'Edit ' + esc(e.id) : 'Add an employee login'}</h3>${e ? '<button class="btn sm ghost" id="empCancel">Cancel edit</button>' : `<span class="sub">${me().role === 'ceo' || isHO(me()) ? 'The employee must set their own password at first sign-in' : 'You can create logins for ' + esc(me().site) + ' only'}</span>`}</div>
@@ -898,7 +1068,7 @@ function vEmployees() {
       <div class="field"><label for="empReports">Reports to</label><input class="input" id="empReports" maxlength="120" placeholder="e.g. Anil Joshi, Head — Mining Operations" value="${e ? esc(e.reportsTo || '') : ''}"></div>
       <div class="field"><label for="empJoined">Joining date</label><input class="input" id="empJoined" type="date" value="${e ? esc(e.joined || '') : ''}"></div>
       ${e ? '<div></div>' : `<div class="field"><label for="empPw">Temporary password</label><input class="input" id="empPw" required minlength="8" maxlength="60" placeholder="At least 8 characters"></div>`}
-      <div class="field full"><label>Sites this person works on</label>${siteChecks(e ? e.sites : [])}</div>
+      <div class="field full"><label>Assigned site(s)</label>${siteChecks(e ? e.sites : [])}<small class="sub">Supervisor and Project Manager: exactly one site. Department Head: one or more sites in the selected department. HR: one site or all sites.</small></div>
       <p class="err full" id="empErr"></p>
       <div class="actions full"><button class="btn primary" type="submit">${e ? 'Save changes' : 'Create login'}</button></div>
     </form></div>
@@ -943,6 +1113,27 @@ function scoreTable(list) {
   </tbody></table></div><div style="font-size:.78rem;color:var(--faint);margin-top:6px">* Sample figures until the matching Excel templates are connected. Production and last upload are live.</div>`;
 }
 function vScorecard() { return `<div class="card"><div class="card-h"><h3>${ic('scorecard')}Site scorecard — all mining sites</h3><span class="sub">Production as of ${esc(AS_OF.label)}</span></div>${scoreTable(SD)}</div>`; }
+function approvedExcelInsights() {
+  const reports = load().uploads.filter(x => x.stage === 'approved' && x.type === 'Daily Production Report' && Array.isArray(x.preview) && x.preview.length > 1);
+  if (!reports.length) return `<div class="card"><div class="card-h"><h3>${ic('chart')}Approved Excel production — CEO view</h3></div><div class="empty">No fully approved Daily Production Reports yet. Graphs will appear here after both approval levels are complete.</div></div>`;
+  const latest = reports.slice(0, 12), sums = new Map();
+  latest.forEach(report => {
+    const headers = report.preview[0] || [];
+    headers.forEach((h, i) => {
+      const label = String(h || '').trim();
+      if (!label || /date|shift|remarks|comment|name|location|face/i.test(label)) return;
+      let total = 0, count = 0;
+      report.preview.slice(1).forEach(row => {
+        const raw = row[i], value = typeof raw === 'number' ? raw : Number(String(raw ?? '').replace(/,/g, '').trim());
+        if (raw !== '' && raw != null && Number.isFinite(value)) { total += value; count++; }
+      });
+      if (count) sums.set(label, (sums.get(label) || 0) + total);
+    });
+  });
+  const values = [...sums.entries()].sort((x,y) => y[1]-x[1]).slice(0,6), max = Math.max(1,...values.map(x=>x[1]));
+  const bars = values.map(([label,value]) => `<div class="bar-row"><span class="nm">${esc(label)}</span><div class="track"><i style="width:${Math.max(2,value/max*100)}%;background:var(--blue)"></i></div><span class="pct">${fmtN(value,1)}</span></div>`).join('');
+  return `<div class="card"><div class="card-h"><h3>${ic('chart')}Approved Excel production — CEO view</h3><span class="sub">${reports.length} fully approved report(s)</span></div><div class="route-note">Aggregated numeric columns from the latest approved Daily Production Reports only. Pending and returned files are excluded.</div>${values.length ? bars : '<div class="empty">The approved reports do not contain numeric columns to graph.</div>'}<div class="sub" style="margin-top:10px">Reports included: ${latest.map(x=>esc(x.site+' · '+x.date)).join(' | ')}</div></div>`;
+}
 function vCEODash() {
   const k = ceoKPIs(), cats = ['All', ...CAT_ORDER.filter(c => LINES.some(l => l.cat === c))], d = load();
   const shown = S.ceoCat === 'All' ? LINES : LINES.filter(l => l.cat === S.ceoCat);
@@ -951,6 +1142,7 @@ function vCEODash() {
   return `<section class="welcome">${RIDGE}<div style="position:relative;z-index:1"><h1>Mining Control Tower</h1><p>${SITES.length} mining sites · ${k.n} production lines · as of ${esc(AS_OF.label)} (day ${AS_OF.day} of ${AS_OF.days})</p></div>
     <button class="btn red" id="tvBtn" style="position:relative;z-index:1">${ic('tv')}Start TV mode</button></section>
   ${dataNote()}
+  ${approvedExcelInsights()}
   <div class="grid g4">
     ${stat('chart', k.eq < .9 ? 'r' : 'g', 'Achievement (MTD)', fmtP(k.eq, 1), 'equal-weighted')}
     <div class="card stat"><div class="ic g">${ic('approvals')}</div><div><div class="lbl">Lines on track</div><div class="val">${k.c['On Track'] + k.c.Exceeding}<small>of ${k.n}</small></div>
@@ -1041,12 +1233,13 @@ function startTV() {
 
 /* ---------- bindings ---------- */
 function bindView() {
+  if (me().role === 'depthead' && S.view === 'approvals') loadMonthlyApprovalQueue();
   const c = $('#content');
   const on = (sel, fn) => c.querySelectorAll(sel).forEach(b => b.onclick = () => fn(b));
   on('[data-view-upload]', b => openUpload(b.dataset.viewUpload));
-  const act = (kind, id, ok) => doAct(() => api('POST', '/api/act', { kind, id, ok }), ok ? (kind === 'L' ? `${id} approved` : me().role === 'hr' ? `${id} accepted` : `${id} verified and sent to the next level`) : `${id} returned`);
+  const act = (kind, id, ok, note = '') => doAct(() => api('POST', '/api/act', { kind, id, ok, note }), ok ? (kind === 'L' ? `${id} approved` : kind === 'U' ? `${id} approved` : me().role === 'hr' ? `${id} accepted` : `${id} verified and sent to the next level`) : `${id} returned`);
   on('[data-approve]', b => { const [k, id] = b.dataset.approve.split(':'); b.disabled = true; act(k, id, true); });
-  on('[data-reject]', b => { const [k, id] = b.dataset.reject.split(':'); b.disabled = true; act(k, id, false); });
+  on('[data-reject]', b => { const [k, id] = b.dataset.reject.split(':'); const note = k === 'U' ? prompt('Reason for returning this report to the Supervisor:') : ''; if (k === 'U' && note === null) return; b.disabled = true; act(k, id, false, note || 'Please correct and resubmit.'); });
   on('[data-cat]', b => { S.ceoCat = b.dataset.cat; render(); });
   on('[data-pmline]', b => { S.pmLine = +b.dataset.pmline; render(); });
   on('[data-sheet]', b => { S.uplSheet = +b.dataset.sheet; render(); });
@@ -1068,8 +1261,10 @@ function bindView() {
 
   // Monthly workbook spreadsheet editing
   const workbookLoad = $('#workbookLoad'); if (workbookLoad) workbookLoad.onclick = loadMonthlyWorkbook;
-  const workbookBack = $('#workbookBack'); if (workbookBack) workbookBack.onclick = () => { S.workbookData = null; render(); };
+  const workbookBack = $('#workbookBack'); if (workbookBack) workbookBack.onclick = async () => { if (S.workbookLock?.token) await releaseWorkbookEditing(true); S.workbookData = null; S.workbookLock = null; S.workbookFinishedEditing = false; clearInterval(S.workbookLockTimer); render(); };
   on('[data-workbook-tab]', b => { S.workbookTab = +b.dataset.workbookTab; render(); });
+  const workbookEdit = $('#workbookEdit'); if (workbookEdit) workbookEdit.onclick = acquireWorkbookEditing;
+  const workbookFinish = $('#workbookFinish'); if (workbookFinish) workbookFinish.onclick = () => releaseWorkbookEditing(true);
   const workbookSave = $('#workbookSave');
   if (workbookSave) workbookSave.onclick = async () => {
     const edits = [...document.querySelectorAll('[data-workbook-cell]')].filter(input => input.value !== input.dataset.original).map(input => {
@@ -1080,8 +1275,9 @@ function bindView() {
     workbookSave.disabled = true; workbookSave.textContent = 'Saving…';
     const message = $('#workbookMessage');
     try {
-      const result = await api('POST', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}/cells`, { edits });
+      const result = await api('POST', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}/cells`, { edits, lockToken: S.workbookLock?.token });
       if (message) message.textContent = result.message;
+      S.workbookLock = { locked: false, canEdit: false, owner: null }; S.workbookFinishedEditing = true;
       S.workbookData = await api('GET', `/api/monthly-workbook/${encodeURIComponent(S.workbookMonth)}`);
       render();
       const m=$('#workbookMessage'); if(m)m.textContent=result.message;
@@ -1089,31 +1285,50 @@ function bindView() {
     finally { const b=$('#workbookSave'); if(b){b.disabled=false;b.textContent='Save changes';} }
   };
 
-  // Spreadsheet navigation: Enter and arrow keys move to the next editable cell.
-  document.querySelectorAll('[data-workbook-cell]').forEach(input => {
-    input.addEventListener('keydown', e => {
-      if (!['Enter','ArrowDown','ArrowUp'].includes(e.key)) return;
+  // Excel-style navigation. Use a single delegated handler so it also works
+  // after the workbook is re-rendered, and parse real Excel addresses correctly.
+  if (!document.__workbookKeyboardNavigation) {
+    document.addEventListener('keydown', e => {
+      const input = e.target.closest?.('input[data-workbook-cell]');
+      if (!input) return;
+      const key = e.key;
+      if (!['Enter','PageDown','PageUp','ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(key)) return;
+      const address = String(input.dataset.workbookCell || '').replace(/\$/g, '').toUpperCase();
+      const match = address.match(/^([A-Z]+)(\d+)$/);
+      if (!match) return;
+      const colNumber = letters => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+      const current = { row: Number(match[2]), col: colNumber(match[1]) };
+      const vertical = ['Enter','PageDown','PageUp','ArrowDown','ArrowUp'].includes(key);
+      const direction = ['PageUp','ArrowUp','ArrowLeft'].includes(key) ? -1 : 1;
+      const candidates = [...document.querySelectorAll('input[data-workbook-cell]')].map(el => {
+        const m = String(el.dataset.workbookCell || '').replace(/\$/g, '').toUpperCase().match(/^([A-Z]+)(\d+)$/);
+        return m ? { el, row: Number(m[2]), col: colNumber(m[1]) } : null;
+      }).filter(Boolean).filter(item => item.el !== input && (
+        vertical
+          ? item.col === current.col && (direction > 0 ? item.row > current.row : item.row < current.row)
+          : item.row === current.row && (direction > 0 ? item.col > current.col : item.col < current.col)
+      ));
+      candidates.sort((a, b) => vertical
+        ? direction * (a.row - b.row)
+        : direction * (a.col - b.col));
+      if (!candidates.length) return;
       e.preventDefault();
-      const m=input.dataset.workbookCell.match(/^([A-Z]+)(\\d+)$/);
-      if(!m) return;
-      const col=m[1], row=Number(m[2]), direction=e.key==='ArrowUp'?-1:1;
-      const all=[...document.querySelectorAll('[data-workbook-cell]')];
-      let target=null;
-      for(let r=row+direction;r>=1;r+=direction){
-        target=all.find(x=>x.dataset.workbookCell===col+r);
-        if(target) break;
-      }
-      if(!target && e.key==='Enter'){
-        const idx=all.indexOf(input); target=all[idx+1]||null;
-      }
-      if(target){target.focus();target.select();}
+      candidates[0].el.focus();
+      candidates[0].el.select();
     });
-  });
+    document.__workbookKeyboardNavigation = true;
+  }
   if (S.view === 'daily-entry' && me().role === 'supervisor' && !S.workbookData && !S.workbookMonthsLoaded && !S.workbookMonthsLoading) {
     S.workbookMonthsLoading = true;
     api('GET','/api/monthly-templates').then(rows => {
+      if (S.view !== 'daily-entry') return;
       S.workbookMonths = Array.isArray(rows) ? rows : [];
       S.workbookMonthsLoaded = true;
+      // A workbook is shown only after the server confirms that its month is uploaded.
+      if (!S.workbookMonths.some(x => x.report_month === S.workbookMonth)) {
+        S.workbookData = null; S.workbookMonth = ''; S.workbookLock = null;
+        clearInterval(S.workbookLockTimer);
+      }
       render();
     }).catch(e=>toast('Could not load uploaded production months: ' + e.message))
       .finally(() => { S.workbookMonthsLoading = false; });
@@ -1125,22 +1340,43 @@ function bindView() {
     api('GET', '/api/monthly-templates').then(rows => {
       history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
     }).catch(e => { history.textContent = e.message; });
-    monthlySubmit.onclick = async () => {
-      const file = fileInput.files[0]; message.textContent = '';
-      if (!file || !/\.xlsx$/i.test(file.name)) { message.textContent = 'Choose an .xlsx workbook.'; return; }
-      if (file.size > 10 * 1024 * 1024) { message.textContent = 'File is over 10 MB.'; return; }
-      const fd = new FormData(); fd.append('file', file);
-      monthlySubmit.disabled = true; monthlySubmit.textContent = 'Validating…';
-      try {
-        const result = await api('POST', '/api/monthly-templates', fd, true);
-        message.textContent = `Validated and saved: ${result.monthName} ${result.month.slice(0,4)}. ${result.dateHeaderRows} date-header rows checked.`;
-        fileInput.value = '';
-        const rows = await api('GET', '/api/monthly-templates');
-        S.workbookMonths = Array.isArray(rows) ? rows : [];
-        S.workbookMonthsLoaded = true;
-        history.textContent = rows.length ? 'Uploaded months: ' + rows.map(x => `${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · ') : 'No monthly workbooks uploaded yet.';
-      } catch (e) { message.textContent = e.message; }
-      finally { monthlySubmit.disabled = false; monthlySubmit.textContent = 'Validate and upload monthly workbook'; }
+    const lockMessage=$('#monthlyLockMessage');
+    const checkMonthlyUploadLock=async()=>{
+      try{
+        const status=await api('GET','/api/monthly-templates/upload-lock');
+        if(status.locked){
+          monthlySubmit.disabled=true;
+          lockMessage.textContent=status.sameUserOtherDevice?'Your account is uploading a workbook from another device. Upload is disabled here until it finishes.':`${status.owner||'Another supervisor'} is uploading a monthly workbook. Please wait.`;
+        }else{
+          if(!['Reserving upload…','Validating…'].includes(monthlySubmit.textContent))monthlySubmit.disabled=false;
+          lockMessage.textContent='Upload is available. Once one supervisor starts, other supervisors are temporarily blocked.';
+        }
+      }catch(e){lockMessage.textContent='Could not check upload availability: '+e.message;}
+    };
+    checkMonthlyUploadLock();
+    clearInterval(S.monthlyUploadPollTimer);
+    S.monthlyUploadPollTimer=setInterval(()=>{if(S.view==='upload')checkMonthlyUploadLock();},5000);
+    monthlySubmit.onclick=async()=>{
+      const file=fileInput.files[0];message.textContent='';
+      if(!file||!/\.xlsx$/i.test(file.name)){message.textContent='Choose an .xlsx workbook.';return;}
+      if(file.size>10*1024*1024){message.textContent='File is over 10 MB.';return;}
+      monthlySubmit.disabled=true;monthlySubmit.textContent='Reserving upload…';let lockToken=null;
+      try{
+        const reservation=await api('POST','/api/monthly-templates/upload-lock/acquire',{});
+        if(!reservation.acquired)throw new Error(reservation.sameUserOtherDevice?'Your account is already uploading from another device. Please wait.':`${reservation.owner||'Another supervisor'} is uploading. Please wait.`);
+        lockToken=reservation.token;
+        const fd=new FormData();fd.append('file',file);fd.append('uploadLockToken',lockToken);
+        monthlySubmit.textContent='Validating…';
+        const result=await api('POST','/api/monthly-templates',fd,true);
+        message.textContent=`Validated and saved: ${result.monthName} ${result.month.slice(0,4)}. ${result.dateHeaderRows} date-header rows checked.`;
+        fileInput.value='';
+        const rows=await api('GET','/api/monthly-templates');S.workbookMonths=Array.isArray(rows)?rows:[];S.workbookMonthsLoaded=true;
+        history.textContent=rows.length?'Uploaded months: '+rows.map(x=>`${x.month_name} ${x.report_month.slice(0,4)} — ${x.file_name}`).join(' · '):'No monthly workbooks uploaded yet.';
+      }catch(e){message.textContent=e.message;}
+      finally{
+        if(lockToken)try{await api('POST','/api/monthly-templates/upload-lock/release',{lockToken});}catch(_){}
+        monthlySubmit.textContent='Validate and upload monthly workbook';await checkMonthlyUploadLock();
+      }
     };
   }
 
@@ -1189,7 +1425,8 @@ function bindView() {
     const lvl = $('#empRole').value;
     let sites = [...document.querySelectorAll('input[name="empSite"]:checked')].map(x => +x.value);
     if (lvl === 'hohr') sites = SITES.map((_, i) => i);
-    if (lvl === 'sitehr' && sites.length !== 1) { $('#empErr').textContent = 'Site HR must have exactly one site ticked. For all sites choose Head Office HR.'; return; }
+    if (['supervisor','pm','sitehr'].includes(lvl) && sites.length !== 1) { $('#empErr').textContent = `${lvl === 'pm' ? 'Project Manager' : lvl === 'supervisor' ? 'Supervisor' : 'Site HR'} must have exactly one site selected.`; return; }
+     if (lvl === 'depthead' && !$('#empDept').value) { $('#empErr').textContent = 'Select the Department Head department.'; return; }
     const body = { name: $('#empName').value, role: lvl === 'hohr' || lvl === 'sitehr' ? 'hr' : lvl, dept: $('#empDept').value, title: $('#empTitle').value, reportsTo: $('#empReports').value, joined: $('#empJoined').value, sites };
     try {
       if (EMP_EDIT) await api('POST', `/api/users/${encodeURIComponent(EMP_EDIT.id)}`, body);
