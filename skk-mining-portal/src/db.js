@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS monthly_workbook_locks (
   report_month TEXT PRIMARY KEY, emp_id TEXT NOT NULL, by_name TEXT NOT NULL,
   lock_token TEXT NOT NULL UNIQUE, session_token TEXT, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS monthly_cell_changes (
+  id TEXT PRIMARY KEY, report_month TEXT NOT NULL, sheet_name TEXT NOT NULL DEFAULT 'Sheet1',
+  cell_address TEXT NOT NULL, old_value TEXT, new_value TEXT,
+  by_id TEXT NOT NULL, by_name TEXT NOT NULL, dept TEXT NOT NULL, site TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL,
+  decided_by TEXT, decided_name TEXT, decided_at TEXT, decision_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_monthly_cell_changes_queue
+  ON monthly_cell_changes(report_month, status, dept, site);
 CREATE TABLE IF NOT EXISTS monthly_upload_locks (
   id INTEGER PRIMARY KEY CHECK(id = 1), emp_id TEXT NOT NULL, by_name TEXT NOT NULL,
   lock_token TEXT NOT NULL UNIQUE, session_token TEXT, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL
