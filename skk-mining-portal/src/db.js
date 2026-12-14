@@ -88,7 +88,7 @@ function setSetting(k, v) { db.prepare('INSERT INTO settings(key,value) VALUES(?
 
 function seedIfEmpty() {
   const n = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
-  if (n > 0) return false;
+  if (n > 0) { setSetting('sites', seed.sites); return false; }
   const pw = process.env.SEED_PASSWORD || 'Skk@2026';
   const hash = bcrypt.hashSync(pw, 10);
   const now = new Date().toISOString();
@@ -119,6 +119,12 @@ function seedIfEmpty() {
 // Never touches accounts that already exist, except renaming the old generic HR title.
 function ensureSeedUsers() {
   const pw = process.env.SEED_PASSWORD || 'Skk@2026';
+  const demoIds = ['SUP-10482','DH-2031','DH-2045','PM-0507','HR-3105','HR-3002','CEO-0001'];
+  const remove = db.prepare('DELETE FROM users WHERE emp_id = ?');
+  const removeSessions = db.prepare('DELETE FROM sessions WHERE emp_id = ?');
+  for (const id of demoIds) { removeSessions.run(id); remove.run(id); }
+  // Replace the legacy nine-site list with the 17 approved management locations.
+  setSetting('sites', seed.sites);
   let hash = null;
   for (const u of seed.users) {
     if (db.prepare('SELECT 1 FROM users WHERE emp_id = ?').get(u.id)) continue;
@@ -127,13 +133,13 @@ function ensureSeedUsers() {
       .run(u.id, u.name, u.role, u.title, u.dept, JSON.stringify(u.sites), u.reportsTo, u.joined, hash, new Date().toISOString());
     console.log(`Added starting account ${u.id} (${u.title}).`);
   }
-  db.prepare("UPDATE users SET title = 'HR Manager — Head Office' WHERE emp_id = 'HR-3002' AND title = 'HR Manager'").run();
-  // CEO name, and new leave routing (heads of department are approved by the CEO only)
-  db.prepare("UPDATE users SET name = 'Mayank Khetan' WHERE emp_id = 'CEO-0001' AND name = 'CEO Office'").run();
-  db.prepare("UPDATE users SET reports_to = 'Mayank Khetan, CEO' WHERE reports_to = 'CEO Office'").run();
-  db.prepare("UPDATE challenges SET raised_by = 'Mayank Khetan' WHERE raised_by = 'CEO Office'").run();
-  db.prepare("UPDATE leaves SET stage = 'ceo' WHERE stage = 'pm'").run();
-  db.prepare("UPDATE leaves SET stage = 'hohr' WHERE stage = 'ceo' AND by_id IN (SELECT emp_id FROM users WHERE role = 'hr' AND site_ids <> '[0,1,2,3,4,5,6,7,8]')").run();
+  // Remove legacy demo transactions that refer to deleted demo identities and old sites.
+  for (const table of ['uploads','leaves','overtime','challenges']) {
+    const ownerColumn = table === 'uploads' || table === 'leaves' ? 'by_id' : table === 'overtime' ? 'sup_id' : 'raised_id';
+    db.prepare(`DELETE FROM ${table} WHERE ${ownerColumn} IN (${demoIds.map(() => '?').join(',')})`).run(...demoIds);
+  }
+  db.prepare("DELETE FROM monthly_cell_changes WHERE by_id IN (SELECT emp_id FROM users WHERE emp_id LIKE 'SUP-%' AND emp_id NOT IN (SELECT emp_id FROM users))").run();
+  db.prepare("DELETE FROM sessions WHERE emp_id NOT IN (SELECT emp_id FROM users)").run();
 }
 
 module.exports = { db, nextId, getSetting, setSetting, seedIfEmpty, ensureSeedUsers, UPLOAD_DIR, DATA_DIR };
