@@ -12,7 +12,7 @@ const TYPE_LABEL = { UG: 'Underground mine', OC: 'Open cast mine', CR: 'Crushing
 const CAT_ORDER = ['Dariba', 'Kendadih', 'Exploration', 'Open Cast', 'Bicholim Mines (GOA)', 'Crushers', 'Logistics', 'Ore Transportation'];
 const ROLE_LABEL = { supervisor: 'Supervisor', depthead: 'Department Head', pm: 'Project Manager', hr: 'HR', ceo: 'CEO' };
 const ROLE_STAGE = { depthead: 'dh', pm: 'pm', hr: 'hr', ceo: 'ceo' };
-const DEPTS = ['Mining Operations', 'Plant Operations', 'Mechanical', 'Electrical', 'Civil', 'Geology', 'Safety', 'HR & Admin', 'Survey'];
+const DEPTS = ['Electrical', 'Mechanical', 'Mining'];
 
 const initials = n => n.split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
 function hydrate(d) {
@@ -178,7 +178,7 @@ function renderLogin() {
       </div>
       ${RIDGE}
       <div class="facts">
-        <div><b class="num">9</b><span>Mining sites</span></div>
+        <div><b class="num">17</b><span>Management locations</span></div>
         <div><b class="num">8</b><span>Record modules</span></div>
         <div><b class="num">5</b><span>Login levels</span></div>
       </div>
