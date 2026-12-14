@@ -615,36 +615,6 @@ app.post('/api/monthly-pm-approvals/:id', auth, allow('pm'), async (req,res) => 
 });
 
 /* ---------------- daily production entry ---------------- */
-const template=db.prepare('SELECT * FROM monthly_templates WHERE report_month = ?').get(month);
-    if(!template) return bad(res,'Monthly workbook not found.',404);
-    const p=path.join(UPLOAD_DIR,path.basename(template.stored_name));
-    if(!fs.existsSync(p)) return bad(res,'Monthly workbook file is missing.',404);
-    try {
-      const wb=new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
-      const ws=wb.getWorksheet('Sheet1'), cell=ws && ws.getCell(change.cell_address);
-      if(!cell || (cell.value && typeof cell.value==='object' && cell.value.formula)) return bad(res,'The target cell is missing or is a formula cell.',409);
-      const parsed=J(change.new_value,null);
-      cell.value=parsed;
-      recalculateProductionWorkbook(wb);
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const current=db.prepare("SELECT 1 FROM monthly_cell_changes WHERE id=? AND status='pending'").get(id);
-        if(!current) throw new Error('This cell change was already decided by another request.');
-        await wb.xlsx.writeFile(p);
-        db.prepare("UPDATE monthly_cell_changes SET status='approved',decided_by=?,decided_name=?,decided_at=?,decision_note='' WHERE id=? AND status='pending'")
-          .run(req.user.emp_id,req.user.name,nowISO(),id);
-        db.exec('COMMIT');
-      } catch(e){try{db.exec('ROLLBACK');}catch(_){} throw e;}
-    } catch(e){console.error('Monthly cell approval failed:',e);return bad(res,e.message||'Could not apply the approved cell value.',409);}
-  } else {
-    const result=db.prepare("UPDATE monthly_cell_changes SET status='returned',decided_by=?,decided_name=?,decided_at=?,decision_note=? WHERE id=? AND status='pending' AND dept=? AND site=?")
-      .run(req.user.emp_id,req.user.name,nowISO(),note,id,req.user.dept,change.site);
-    if(!result.changes) return bad(res,'This cell change is no longer pending.',409);
-  }
-  res.json({ok:true,status:decision==='approve'?'approved':'returned'});
-});
-
-/* ---------------- daily production entry ---------------- */
 const DAILY_FIELDS = [
   { row: 3, category: 'Dariba', name: 'RD Mines', unit: 'Blast' },
   { row: 6, category: 'Exploration', name: 'Surface, Zawar', unit: 'Mtr' },
