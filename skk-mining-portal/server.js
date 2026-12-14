@@ -365,7 +365,7 @@ function recalculateProductionWorkbook(wb) {
   wb.calcProperties = { ...(wb.calcProperties || {}), calcMode: 'auto', fullCalcOnLoad: true, forceFullCalc: true };
 }
 
-function workbookGrid(ws, editable) {
+function workbookGrid(ws, editable, pendingByAddress = new Map()) {
   const rows = [];
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r), cells = [];
@@ -378,9 +378,10 @@ function workbookGrid(ws, editable) {
         const edge = cell.border && cell.border[side];
         if (edge && edge.style) border[side] = { style: edge.style, color: excelColor(edge.color) || '#B7C3CC' };
       }
+      const pendingChange = pendingByAddress.get(String(cell.address).toUpperCase()) || null;
       cells.push({
-        address: cell.address, value,
-        editable: !!editable && cell.type !== ExcelJS.ValueType.Date && !(value && typeof value === 'object' && value.formula),
+        address: cell.address, value, pendingChange,
+        editable: !!editable && !pendingChange && cell.type !== ExcelJS.ValueType.Date && !(value && typeof value === 'object' && value.formula),
         style: { fill, bold: !!(cell.font && cell.font.bold), italic: !!(cell.font && cell.font.italic),
           fontColor, fontSize: cell.font && cell.font.size || null,
           horizontal: cell.alignment && cell.alignment.horizontal || null,
@@ -489,7 +490,11 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor', 'depthead'), a
     const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
     if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
     const pendingChanges = db.prepare("SELECT id, cell_address AS address, old_value AS oldValue, new_value AS newValue, by_id AS byId, by_name AS byName, dept, site, status, created_at AS createdAt, decision_note AS decisionNote FROM monthly_cell_changes WHERE report_month=? AND (status='pending' OR (status='returned' AND by_id=?)) ORDER BY created_at DESC LIMIT 500").all(month,req.user.emp_id);
-    res.json({ month, monthName: template.month_name, updatedAt, pendingChanges, sheets: [workbookGrid(main, true), workbookGrid(summary, false)] });
+    // Attach the pending lock to each Sheet1 cell in the server response itself.
+    // The browser must not rely only on a separate list to decide whether a cell is editable.
+    const pendingByAddress = new Map(pendingChanges.filter(x=>x.status==='pending').map(x=>[String(x.address).toUpperCase(),x]));
+    res.json({ month, monthName: template.month_name, updatedAt, pendingChanges,
+      sheets: [workbookGrid(main, true, pendingByAddress), workbookGrid(summary, false)] });
   } catch (e) { console.error('Workbook read failed:', e); return bad(res, 'Could not open this monthly workbook.'); }
 });
 app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async (req, res) => {
