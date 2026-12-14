@@ -478,7 +478,7 @@ app.post('/api/monthly-workbook/:month/lock/release', auth, allow('supervisor'),
     .run(month, req.user.emp_id, req.token, token);
   res.json({ ok: true, released: !!result.changes });
 });
-app.get('/api/monthly-workbook/:month', auth, allow('supervisor', 'depthead'), async (req, res) => {
+app.get('/api/monthly-workbook/:month', auth, allow('supervisor', 'depthead', 'pm'), async (req, res) => {
   const month = str(req.params.month, 7), template = dailyTemplate(month);
   if (!template) return bad(res, 'Monthly workbook not found.', 404);
   const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
@@ -489,7 +489,7 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor', 'depthead'), a
     recalculateProductionWorkbook(wb);
     const main = wb.getWorksheet('Sheet1'), summary = wb.getWorksheet(template.month_name);
     if (!main || !summary) return bad(res, 'The saved workbook is missing Sheet1 or its monthly analysis sheet.', 422);
-    const pendingChanges = db.prepare("SELECT id, cell_address AS address, old_value AS oldValue, new_value AS newValue, by_id AS byId, by_name AS byName, dept, site, status, created_at AS createdAt, decision_note AS decisionNote FROM monthly_cell_changes WHERE report_month=? AND (status='pending' OR (status='returned' AND by_id=?)) ORDER BY created_at DESC LIMIT 500").all(month,req.user.emp_id);
+    const pendingChanges = db.prepare("SELECT id, cell_address AS address, old_value AS oldValue, new_value AS newValue, by_id AS byId, by_name AS byName, dept, site, status, created_at AS createdAt, decision_note AS decisionNote FROM monthly_cell_changes WHERE report_month=? AND (status IN ('pending','pending_pm') OR (status='returned' AND by_id=?)) ORDER BY created_at DESC LIMIT 500").all(month,req.user.emp_id);
     // Attach the pending lock to each Sheet1 cell in the server response itself.
     // The browser must not rely only on a separate list to decide whether a cell is editable.
     const pendingByAddress = new Map(pendingChanges.filter(x=>x.status==='pending').map(x=>[String(x.address).toUpperCase(),x]));
@@ -557,10 +557,65 @@ app.post('/api/monthly-approvals/:id', auth, allow('depthead'), async (req,res) 
   if(!['approve','return'].includes(decision)) return bad(res,'Choose approve or return.');
   const change=db.prepare("SELECT * FROM monthly_cell_changes WHERE id=? AND status='pending'").get(id);
   if(!change) return bad(res,'This cell change is no longer pending.',404);
-  if(change.dept!==req.user.dept || !inScope(req.user,change.site)) return bad(res,'You can decide only changes from your department and assigned sites.',403);
+  if(!inScope(req.user,change.site)) return bad(res,'You can decide only changes from your assigned site.',403);
   if(decision==='return' && !note) return bad(res,'Add a reason before returning this cell change.');
   if(decision==='approve') {
-    const template=dailyTemplate(change.report_month);
+    const result=db.prepare("UPDATE monthly_cell_changes SET status='pending_pm',decided_by=?,decided_name=?,decided_at=?,decision_note='' WHERE id=? AND status='pending' AND site=?")
+      .run(req.user.emp_id,req.user.name,nowISO(),id,change.site);
+    if(!result.changes) return bad(res,'This cell change is no longer awaiting Department Head approval.',409);
+  } else {
+    const result=db.prepare("UPDATE monthly_cell_changes SET status='returned',decided_by=?,decided_name=?,decided_at=?,decision_note=? WHERE id=? AND status='pending' AND site=?")
+      .run(req.user.emp_id,req.user.name,nowISO(),note,id,change.site);
+    if(!result.changes) return bad(res,'This cell change is no longer pending.',409);
+  }
+  res.json({ok:true,status:decision==='approve'?'pending_pm':'returned'});
+});
+
+/* ---------------- monthly workbook final approval by project manager ---------------- */
+app.get('/api/monthly-pm-approvals', auth, allow('pm'), (req,res) => {
+  const rows=db.prepare("SELECT id,report_month AS month,cell_address AS address,old_value AS oldValue,new_value AS newValue,by_id AS byId,by_name AS byName,dept,site,created_at AS createdAt,decided_name AS dhName,decided_at AS dhAt FROM monthly_cell_changes WHERE status='pending_pm' ORDER BY created_at").all()
+    .filter(x=>inScope(req.user,x.site));
+  const months=db.prepare('SELECT report_month,month_name FROM monthly_templates ORDER BY report_month DESC').all();
+  res.json({months,changes:rows});
+});
+app.post('/api/monthly-pm-approvals/:id', auth, allow('pm'), async (req,res) => {
+  const id=str(req.params.id,80), decision=str(req.body && req.body.decision,12), note=str(req.body && req.body.note,500);
+  if(!['approve','return'].includes(decision)) return bad(res,'Choose approve or return.');
+  const change=db.prepare("SELECT * FROM monthly_cell_changes WHERE id=? AND status='pending_pm'").get(id);
+  if(!change) return bad(res,'This cell change is no longer awaiting Project Manager approval.',404);
+  if(!inScope(req.user,change.site)) return bad(res,'You can decide only changes from your assigned site.',403);
+  if(decision==='return' && !note) return bad(res,'Add a reason before returning this cell change.');
+  if(decision==='return') {
+    const result=db.prepare("UPDATE monthly_cell_changes SET status='returned',decided_by=?,decided_name=?,decided_at=?,decision_note=? WHERE id=? AND status='pending_pm' AND site=?")
+      .run(req.user.emp_id,req.user.name,nowISO(),note,id,change.site);
+    if(!result.changes) return bad(res,'This cell change is no longer pending.',409);
+    return res.json({ok:true,status:'returned'});
+  }
+  const template=dailyTemplate(change.report_month);
+  if(!template) return bad(res,'Monthly workbook not found.',404);
+  const p=path.join(UPLOAD_DIR,path.basename(template.stored_name));
+  if(!fs.existsSync(p)) return bad(res,'Monthly workbook file is missing.',404);
+  try {
+    const wb=new ExcelJS.Workbook(); await wb.xlsx.readFile(p);
+    const ws=wb.getWorksheet('Sheet1'), cell=ws && ws.getCell(change.cell_address);
+    if(!cell || (cell.value && typeof cell.value==='object' && cell.value.formula)) return bad(res,'The target cell is missing or is a formula cell.',409);
+    cell.value=J(change.new_value,null);
+    recalculateProductionWorkbook(wb);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current=db.prepare("SELECT 1 FROM monthly_cell_changes WHERE id=? AND status='pending_pm' AND site=?").get(id,change.site);
+      if(!current) throw new Error('This cell change was already decided by another request.');
+      await wb.xlsx.writeFile(p);
+      db.prepare("UPDATE monthly_cell_changes SET status='approved',decided_by=?,decided_name=?,decided_at=?,decision_note='' WHERE id=? AND status='pending_pm'")
+        .run(req.user.emp_id,req.user.name,nowISO(),id);
+      db.exec('COMMIT');
+    } catch(e){try{db.exec('ROLLBACK');}catch(_){} throw e;}
+    return res.json({ok:true,status:'approved'});
+  } catch(e){console.error('Monthly workbook final approval failed:',e);return bad(res,e.message||'Could not apply the final approved cell value.',409);}
+});
+
+/* ---------------- daily production entry ---------------- */
+const template=db.prepare('SELECT * FROM monthly_templates WHERE report_month = ?').get(month);
     if(!template) return bad(res,'Monthly workbook not found.',404);
     const p=path.join(UPLOAD_DIR,path.basename(template.stored_name));
     if(!fs.existsSync(p)) return bad(res,'Monthly workbook file is missing.',404);
