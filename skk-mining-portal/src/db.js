@@ -88,7 +88,7 @@ function setSetting(k, v) { db.prepare('INSERT INTO settings(key,value) VALUES(?
 
 function seedIfEmpty() {
   const n = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
-  if (n > 0) { setSetting('sites', seed.sites); return false; }
+  if (n > 0) { setSetting('sites', seed.sites); setSetting('production', seed.production); return false; }
   const pw = process.env.SEED_PASSWORD || 'Skk@2026';
   const hash = bcrypt.hashSync(pw, 10);
   const now = new Date().toISOString();
@@ -125,6 +125,8 @@ function ensureSeedUsers() {
   for (const id of demoIds) { removeSessions.run(id); remove.run(id); }
   // Replace the legacy nine-site list with the 17 approved management locations.
   setSetting('sites', seed.sites);
+  setSetting('production', seed.production);
+  db.prepare('DELETE FROM monthly_cell_changes WHERE by_id IN (' + demoIds.map(() => '?').join(',') + ')').run(...demoIds);
   let hash = null;
   for (const u of seed.users) {
     if (db.prepare('SELECT 1 FROM users WHERE emp_id = ?').get(u.id)) continue;
