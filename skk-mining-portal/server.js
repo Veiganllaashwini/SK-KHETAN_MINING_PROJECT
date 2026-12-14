@@ -497,6 +497,27 @@ app.get('/api/monthly-workbook/:month', auth, allow('supervisor', 'depthead', 'p
       sheets: [workbookGrid(main, true, pendingByAddress), workbookGrid(summary, false)] });
   } catch (e) { console.error('Workbook read failed:', e); return bad(res, 'Could not open this monthly workbook.'); }
 });
+function monthlyWorkbookRowSite(ws, rowNumber) {
+  const parts = [ws.getCell(rowNumber, 2).value, ws.getCell(rowNumber, 3).value]
+    .map(v => typeof v === 'object' && v ? (v.richText ? v.richText.map(x=>x.text).join('') : v.text || '') : String(v ?? ''))
+    .join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const rules = [
+    [/surface.*zawar/, 'Surface Exploration, Zawar'],
+    [/surface.*rd mines/, 'Surface Exploration, RD Mines'],
+    [/ug.*zawar/, 'UG Exploration, Zawar'],
+    [/ug.*kayad/, 'UG Exploration, Kayad'],
+    [/rd mines/, 'RD Mines, Dariba'],
+    [/thandiberi/, 'Thandiberi'], [/amli/, 'Amli'], [/screen/, 'Screen'],
+    [/(equipment hiring|trips mdo|msp|bicholim)/, 'Bicholim Mines (GOA)'],
+    [/umarda/, 'Umarda'], [/\bpali\b/, 'Pali'], [/dungarpur/, 'Dungarpur'],
+    [/bulkers?/, 'Bulkers Movement'], [/trailors?/, 'Trailors Movement'],
+    [/zawar consolidation|consolidation.*transportation/, 'Zawar Consolidation & Transportation'],
+    [/(kayad loading|ore loading)/, 'Ore Loading, Kayad'],
+    [/kendadih/, 'Kendadih']
+  ];
+  const hit = rules.find(([pattern]) => pattern.test(parts));
+  return hit ? hit[1] : null;
+}
 app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async (req, res) => {
   const month = str(req.params.month, 7), template = dailyTemplate(month), edits = req.body && req.body.edits;
   if (!template) return bad(res, 'Monthly workbook not found.', 404);
@@ -505,7 +526,7 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
   if (!lockToken || !lock || lock.emp_id !== req.user.emp_id || lock.session_token !== req.token || lock.lock_token !== lockToken || lock.expires_at <= nowIso) return bad(res, 'This workbook is currently locked by another supervisor or your editing access expired. Reload to view the latest version.', 423);
   if (!Array.isArray(edits) || !edits.length || edits.length > 500) return bad(res, 'Submit between 1 and 500 cell changes.');
   const assignedSites = siteNames(req.user);
-  if (assignedSites.length !== 1 || !req.user.dept) return bad(res, 'Your supervisor account must have exactly one assigned site and a department before submitting cell changes.', 403);
+  if (assignedSites.length !== 1 || !['Electrical','Mechanical','Mining'].includes(req.user.dept)) return bad(res, 'Your supervisor account must have exactly one assigned site and a valid department before submitting cell changes.', 403);
   const p = path.join(UPLOAD_DIR, path.basename(template.stored_name));
   if (!fs.existsSync(p)) return bad(res, 'Monthly workbook file is missing.', 404);
   try {
@@ -524,6 +545,11 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
         if (!/^[A-Z]{1,3}[1-9][0-9]{0,4}$/.test(address) || seen.has(address)) throw new Error('Invalid or duplicate cell address in this submission.');
         seen.add(address);
         const cell = ws.getCell(address);
+        const columnLetters = address.match(/^[A-Z]+/)[0];
+        const columnNumber = [...columnLetters].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0);
+        if (columnNumber < 4 || columnNumber > 33) throw new Error('Only daily production cells (columns D to AG) can be edited.');
+        const cellSite = monthlyWorkbookRowSite(ws, cell.row);
+        if (!cellSite || cellSite !== assignedSites[0]) throw new Error('You can edit only daily cells belonging to your assigned site. This row is not mapped to your site.');
         if (cell.value && typeof cell.value === 'object' && cell.value.formula) throw new Error('Formula cells cannot be changed.');
         if (cell.type === ExcelJS.ValueType.Date) throw new Error('Date cells cannot be changed.');
         let value = edit.value;
@@ -547,7 +573,7 @@ app.post('/api/monthly-workbook/:month/cells', auth, allow('supervisor'), async 
 
 /* ---------------- monthly workbook cell approvals ---------------- */
 app.get('/api/monthly-approvals', auth, allow('depthead'), (req,res) => {
-  const rows=db.prepare("SELECT id,report_month AS month,cell_address AS address,old_value AS oldValue,new_value AS newValue,by_id AS byId,by_name AS byName,dept,site,created_at AS createdAt FROM monthly_cell_changes WHERE status='pending' AND dept=? ORDER BY created_at").all(req.user.dept)
+  const rows=db.prepare("SELECT id,report_month AS month,cell_address AS address,old_value AS oldValue,new_value AS newValue,by_id AS byId,by_name AS byName,dept,site,created_at AS createdAt FROM monthly_cell_changes WHERE status='pending' ORDER BY created_at").all()
     .filter(x=>inScope(req.user,x.site));
   const months=db.prepare('SELECT report_month,month_name FROM monthly_templates ORDER BY report_month DESC').all();
   res.json({months,changes:rows});
