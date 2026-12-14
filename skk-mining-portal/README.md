@@ -50,17 +50,9 @@ The `data/` folder (database and uploaded files) and `.env` are **not** stored i
 2. Others open `http://192.168.1.25:3000` in their browser.
 3. If they can't connect, Windows Firewall may ask to allow Node.js. Click **Allow**.
 
-**Demo accounts** (password `Skk@2026`):
+**Sample accounts** (temporary password is set by `SEED_PASSWORD`; default: `Skk@2026`):
 
-| Employee ID | Name | Login level |
-|---|---|---|
-| SUP-10482 | Rahul Sharma | Supervisor (Zawar) |
-| DH-2031 | Anil Joshi | Dept Head — Mining Operations |
-| DH-2045 | Kiran Desai | Dept Head — Mechanical |
-| PM-0507 | Vikram Rathore | Project Manager (Zawar & Kayad) |
-| HR-3105 | Sunita Rao | Site HR (Zawar only) |
-| HR-3002 | Neha Agarwal | Head Office HR (all sites) |
-| CEO-0001 | Mayank Khetan | CEO (all sites, Control Tower, TV mode) |
+The portal seeds 17 Project Managers, 51 Department Heads (Electrical, Mechanical and Mining at each location), and 51 Site Supervisors (one per department/location), plus one CEO and one Head Office HR account. The login page lists all sample IDs when `DEMO_MODE=true`. Change the temporary password after signing in.
 
 To stop the website, close the black window. To start again, double-click `start-windows.bat`.
 
