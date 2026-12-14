@@ -435,11 +435,16 @@ app.post('/api/monthly-workbook/:month/lock/acquire', auth, allow('supervisor'),
         ))`).run(month, nowIso, nowIso);
     let row = db.prepare('SELECT emp_id, by_name, expires_at, lock_token, session_token FROM monthly_workbook_locks WHERE report_month = ?').get(month);
     if (row && row.expires_at > nowIso) {
-      if (row.emp_id === req.user.emp_id && row.session_token === req.token && supplied && supplied === row.lock_token) {
-        db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND lock_token = ?').run(expires, nowIso, month, supplied);
+      // A page refresh keeps the same authenticated session but loses the in-memory
+      // lock token. Let that exact session recover its existing lock and token.
+      // A different device/login has a different session token and remains blocked.
+      if (row.emp_id === req.user.emp_id && row.session_token === req.token &&
+          (!supplied || supplied === row.lock_token)) {
+        db.prepare('UPDATE monthly_workbook_locks SET expires_at = ?, updated_at = ? WHERE report_month = ? AND lock_token = ? AND session_token = ?')
+          .run(expires, nowIso, month, row.lock_token, req.token);
         row = { ...row, expires_at: expires };
         db.exec('COMMIT');
-        return res.json({ acquired: true, token: supplied, ...workbookLockView(row, req.user) });
+        return res.json({ acquired: true, token: row.lock_token, ...workbookLockView(row, req.user) });
       }
       db.exec('COMMIT');
       return res.json({ acquired: false, ...workbookLockView(row, req.user) });
