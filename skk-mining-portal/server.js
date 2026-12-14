@@ -399,7 +399,14 @@ function workbookGrid(ws, editable) {
 const WORKBOOK_LOCK_MS = 60 * 1000;
 function activeWorkbookLock(month) {
   const now = new Date().toISOString();
-  db.prepare('DELETE FROM monthly_workbook_locks WHERE report_month = ? AND expires_at <= ?').run(month, now);
+  // A lock is valid only while its owning login session still exists and is unexpired.
+  // This also recovers immediately if a browser closes or a logout request is interrupted.
+  db.prepare(`DELETE FROM monthly_workbook_locks
+    WHERE report_month = ?
+      AND (expires_at <= ? OR NOT EXISTS (
+        SELECT 1 FROM sessions s
+        WHERE s.token = monthly_workbook_locks.session_token AND s.expires_at > ?
+      ))`).run(month, now, now);
   return db.prepare('SELECT emp_id, by_name, expires_at, lock_token, session_token FROM monthly_workbook_locks WHERE report_month = ?').get(month) || null;
 }
 function workbookLockView(row, user) {
@@ -419,6 +426,13 @@ app.post('/api/monthly-workbook/:month/lock/acquire', auth, allow('supervisor'),
   const supplied = str(req.body && req.body.lockToken, 100);
   db.exec('BEGIN IMMEDIATE');
   try {
+    // Clear expired locks and locks whose owning login session has already ended.
+    db.prepare(`DELETE FROM monthly_workbook_locks
+      WHERE report_month = ?
+        AND (expires_at <= ? OR NOT EXISTS (
+          SELECT 1 FROM sessions s
+          WHERE s.token = monthly_workbook_locks.session_token AND s.expires_at > ?
+        ))`).run(month, nowIso, nowIso);
     let row = db.prepare('SELECT emp_id, by_name, expires_at, lock_token, session_token FROM monthly_workbook_locks WHERE report_month = ?').get(month);
     if (row && row.expires_at > nowIso) {
       if (row.emp_id === req.user.emp_id && row.session_token === req.token && supplied && supplied === row.lock_token) {
