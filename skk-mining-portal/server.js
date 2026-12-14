@@ -125,7 +125,7 @@ app.post('/api/password', auth, (req, res) => {
 });
 app.get('/api/config', (req, res) => {
   const out = { demo: DEMO_MODE };
-  if (DEMO_MODE) out.accounts = db.prepare("SELECT emp_id, name, title FROM users WHERE active = 1 ORDER BY CASE role WHEN 'ceo' THEN 1 WHEN 'hr' THEN 2 WHEN 'pm' THEN 3 WHEN 'depthead' THEN 4 ELSE 5 END, emp_id").all();
+  if (DEMO_MODE) out.accounts = db.prepare("SELECT emp_id, name, title FROM users WHERE active = 1 AND emp_id IN ('CEO-0001','HR-3001','PM-5001','DH-2001','DH-2002','DH-2003','SUP-10001','SUP-10002','SUP-10003') ORDER BY CASE role WHEN 'ceo' THEN 1 WHEN 'hr' THEN 2 WHEN 'pm' THEN 3 WHEN 'depthead' THEN 4 ELSE 5 END, emp_id").all();
   if (DEMO_MODE) out.password = process.env.SEED_PASSWORD || 'Skk@2026';
   res.json(out);
 });
